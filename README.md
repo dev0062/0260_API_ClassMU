@@ -14,30 +14,39 @@ Backend ini melayani pertukaran data berformat JSON dengan autentikasi **JWT (`A
 ```text
 0260_API_ClassMU/
 ├── database/
-│   └── schema_postgresql.sql                    # Skema relasional PostgreSQL 3NF (5 tabel)
+│   ├── schema_postgresql.sql                    # Skema relasional PostgreSQL 3NF (5 tabel)
+│   └── seed_postgresql.sql                      # Seed data awal 3NF selaras DummyData Android
+├── docs/
+│   └── API_ENDPOINTS.md                         # Spesifikasi kontrak endpoint & query parameters
 ├── src/
 │   ├── config/
 │   │   └── db.js                                # Pool koneksi PostgreSQL
 │   ├── domain/                                  # Aturan bisnis & entitas murni SRS
 │   │   ├── constants/srsRules.js                # Role, kategori, batas karakter 100/1.000, min password 6
 │   │   ├── entities/                            # UserEntity, CourseEntity, BroadcastEntity
-│   │   └── errors/AppError.js                   # Error standar berstatus HTTP
+│   │   ├── errors/AppError.js                   # Error standar berstatus HTTP
+│   │   └── validators/srsValidators.js          # Validasi email, role, payload broadcast, pagination maks 20
 │   ├── application/                             # Use Cases per modul SRS
 │   │   └── usecases/
 │   │       ├── auth/LoginUseCase.js             # REQ-AUTH-1..4
 │   │       ├── users/ManageUsersUseCase.js      # REQ-ADM-1..5
 │   │       ├── courses/GetCoursesByRoleUseCase.js # REQ-DSN-1 & REQ-MHS-1
 │   │       └── broadcasts/ManageBroadcastsUseCase.js # REQ-DSN-1..5 & REQ-MHS-1..5
-│   ├── infrastructure/                          # Adapter PostgreSQL & Keamanan
+│   ├── infrastructure/                          # Adapter PostgreSQL, Notifikasi & Keamanan
+│   │   ├── notifications/ConsoleNotificationService.js # Abstraksi push notification FCM (REQ-DSN-4)
 │   │   ├── repositories/                        # PgUserRepository, PgCourseRepository, PgBroadcastRepository
 │   │   └── security/                            # PasswordHasher (bcrypt) & JwtTokenService
 │   ├── interfaces/http/                         # Lapisan Transport HTTP (Express)
-│   │   ├── controllers/                         # AuthController, UserController, CourseController, BroadcastController
-│   │   ├── middleware/                          # authMiddleware (JWT/RBAC) & errorHandler terpusat
+│   │   ├── controllers/                         # Health, Auth, User, Course, Broadcast Controllers
+│   │   ├── middleware/                          # authMiddleware (JWT/RBAC), notFoundHandler, errorHandler
 │   │   └── routes/                              # Route factory per modul
 │   ├── container.js                             # Composition Root (DI Wiring)
 │   └── server.js                                # Bootstrap Express server
 └── tests/
+    ├── controllers.test.js                      # Unit test HTTP Controllers
+    ├── domain.test.js                           # Unit test Domain Entities & SRS Validators
+    ├── middleware.test.js                       # Unit test JWT, RBAC, 404, ErrorHandler
+    ├── notifications.test.js                    # Unit test dispatch notifikasi REQ-DSN-4
     └── usecases.test.js                         # Unit test Use Cases (node --test)
 ```
 
@@ -84,6 +93,6 @@ Berikut adalah linimasa pengembangan repositori Backend API ClassMU:
 - **Endpoint REST API Lengkap** (`1618b25`, `5d26fa3`, `000ce1c`, `b6ecf3c`, `f54b074`): Implementasi endpoint autentikasi dengan bcrypt (`authRoutes.js`), CRUD manajemen user Admin & reset password (`userRoutes.js`), mata kuliah diampu/KRS (`courseRoutes.js`), CRUD broadcast & pencatatan status baca (`broadcastRoutes.js`), serta registrasi server Express (`server.js`).
 
 📅 **Minggu 4 (11 Desember 2026)**
-- **Domain & Infrastructure Layer Clean Architecture** (`391c198`, `e259d25`): Pemisahan konstanta aturan SRS (`srsRules.js`), `AppError`, pemetaan entitas (`UserEntity`, `CourseEntity`, `BroadcastEntity`), serta adapter PostgreSQL (`PgUserRepository`, `PgCourseRepository`, `PgBroadcastRepository`) dan keamanan (`PasswordHasher`, `JwtTokenService`).
-- **Application Use Cases & Interfaces HTTP Layer** (`30d21df`, `c4c139c`, `b2380d1`): Implementasi Use Case terpisah sesuai modul SRS (`LoginUseCase`, `ManageUsersUseCase`, `GetCoursesByRoleUseCase`, `ManageBroadcastsUseCase`), pemisahan controller/route/middleware + `errorHandler` terpusat, serta wiring Composition Root di `src/container.js` dan `src/server.js`.
-- **Unit Testing Clean Architecture** (`3d2723f`): Penambahan unit test native Node (`tests/usecases.test.js`, `npm test`) yang memverifikasi seluruh aturan `REQ-AUTH`, `REQ-ADM`, `REQ-DSN`, dan `REQ-MHS` tanpa ketergantungan database langsung.
+- **Domain, Validators & Infrastructure Layer Clean Architecture** (`391c198`, `e259d25`, `07a7960`, `6547819`, `ec31597`, `9e10736`): Pemisahan konstanta aturan SRS (`srsRules.js`), `AppError`, entitas (`UserEntity`, `CourseEntity`, `BroadcastEntity`), validator SRS (`srsValidators.js` + pagination maks 20/halaman sesuai SRS 5.1), seed SQL (`database/seed_postgresql.sql`), repository PostgreSQL dengan pencarian/filter (`REQ-ADM-2` & `REQ-MHS-3`), serta adapter notifikasi FCM (`ConsoleNotificationService` untuk `REQ-DSN-4`).
+- **Application Use Cases & Interfaces HTTP Layer** (`30d21df`, `c4c139c`, `b2380d1`, `079a654`, `de9255a`, `abd8c8e`, `86ea83d`): Implementasi Use Cases terpisah (`LoginUseCase`, `ManageUsersUseCase`, `GetCoursesByRoleUseCase`, `ManageBroadcastsUseCase`), controller/route/middleware terpusat termasuk `HealthController` & `notFoundHandler` (404), serta Composition Root di `src/container.js` dan `src/server.js`.
+- **Unit Testing Menyeluruh & Kontrak Endpoint** (`3d2723f`, `598e399`, `01ba100`, `fb995a8`, `6c05de7`): Penambahan 5 suite unit test native Node (`npm test`, 9/9 lulus untuk Use Cases, Domain Entities/Validators, Notifikasi, Middleware, dan Controllers) serta dokumentasi `docs/API_ENDPOINTS.md`.
