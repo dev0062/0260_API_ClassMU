@@ -1,0 +1,65 @@
+const pool = require('./config/db');
+const PasswordHasher = require('./infrastructure/security/PasswordHasher');
+const JwtTokenService = require('./infrastructure/security/JwtTokenService');
+const PgUserRepository = require('./infrastructure/repositories/PgUserRepository');
+const PgCourseRepository = require('./infrastructure/repositories/PgCourseRepository');
+const PgBroadcastRepository = require('./infrastructure/repositories/PgBroadcastRepository');
+
+const LoginUseCase = require('./application/usecases/auth/LoginUseCase');
+const ManageUsersUseCase = require('./application/usecases/users/ManageUsersUseCase');
+const GetCoursesByRoleUseCase = require('./application/usecases/courses/GetCoursesByRoleUseCase');
+const ManageBroadcastsUseCase = require('./application/usecases/broadcasts/ManageBroadcastsUseCase');
+
+const AuthController = require('./interfaces/http/controllers/AuthController');
+const UserController = require('./interfaces/http/controllers/UserController');
+const CourseController = require('./interfaces/http/controllers/CourseController');
+const BroadcastController = require('./interfaces/http/controllers/BroadcastController');
+const { createAuthenticateToken } = require('./interfaces/http/middleware/authMiddleware');
+
+/**
+ * Composition Root Clean Architecture Backend ClassMU.
+ * Merakit Infrastructure -> Application UseCases -> HTTP Controllers & Middleware.
+ */
+function createContainer() {
+  // Infrastructure
+  const passwordHasher = new PasswordHasher();
+  const tokenService = new JwtTokenService();
+  const userRepository = new PgUserRepository(pool);
+  const courseRepository = new PgCourseRepository(pool);
+  const broadcastRepository = new PgBroadcastRepository(pool);
+
+  // Application Use Cases
+  const loginUseCase = new LoginUseCase({
+    userRepository,
+    passwordHasher,
+    tokenService,
+  });
+  const manageUsersUseCase = new ManageUsersUseCase({
+    userRepository,
+    passwordHasher,
+  });
+  const getCoursesByRoleUseCase = new GetCoursesByRoleUseCase({
+    courseRepository,
+  });
+  const manageBroadcastsUseCase = new ManageBroadcastsUseCase({
+    broadcastRepository,
+    courseRepository,
+  });
+
+  // HTTP Interfaces
+  const authenticateToken = createAuthenticateToken(tokenService);
+  const authController = new AuthController({ loginUseCase });
+  const userController = new UserController({ manageUsersUseCase });
+  const courseController = new CourseController({ getCoursesByRoleUseCase });
+  const broadcastController = new BroadcastController({ manageBroadcastsUseCase });
+
+  return {
+    authenticateToken,
+    authController,
+    userController,
+    courseController,
+    broadcastController,
+  };
+}
+
+module.exports = createContainer;
