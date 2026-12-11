@@ -1,26 +1,39 @@
 const AppError = require('../../../domain/errors/AppError');
+const { USER_ROLES, ALLOWED_CATEGORIES } = require('../../../domain/constants/srsRules');
 const {
-  USER_ROLES,
-  ALLOWED_CATEGORIES,
-  MAX_BROADCAST_TITLE_LENGTH,
-  MAX_BROADCAST_BODY_LENGTH,
-} = require('../../../domain/constants/srsRules');
+  assertValidBroadcastPayload,
+  normalizePagination,
+} = require('../../../domain/validators/srsValidators');
 
 /**
  * Use Case Pengumuman Broadcast (REQ-DSN-1..5 & REQ-MHS-1..5).
  */
 class ManageBroadcastsUseCase {
-  constructor({ broadcastRepository, courseRepository }) {
+  constructor({ broadcastRepository, courseRepository, notificationService = null }) {
     this.broadcastRepository = broadcastRepository;
     this.courseRepository = courseRepository;
+    this.notificationService = notificationService;
   }
 
-  async listByRole(actor) {
+  async listByRole(actor, query = {}) {
+    const { search = '', id_mk = null, kategori = null, page, limit } = query;
+    if (kategori && !ALLOWED_CATEGORIES.includes(kategori)) {
+      throw new AppError(400, 'Filter kategori tidak valid.');
+    }
+    const pagination = normalizePagination({ page, limit });
+    const options = {
+      search,
+      id_mk,
+      kategori,
+      limit: pagination.limit,
+      offset: pagination.offset,
+    };
+
     if (actor.role === USER_ROLES.DOSEN) {
-      return this.broadcastRepository.findByDosen(actor.id_user);
+      return this.broadcastRepository.findByDosen(actor.id_user, options);
     }
     if (actor.role === USER_ROLES.MAHASISWA) {
-      return this.broadcastRepository.findByMahasiswaKrs(actor.id_user);
+      return this.broadcastRepository.findByMahasiswaKrs(actor.id_user, options);
     }
     throw new AppError(403, 'Admin tidak memiliki akses ke modul broadcast perkuliahan.');
   }
@@ -29,36 +42,32 @@ class ManageBroadcastsUseCase {
     if (actor.role !== USER_ROLES.DOSEN) {
       throw new AppError(403, 'Hanya Dosen yang dapat mengirim pesan broadcast.');
     }
+    if (!id_mk) {
+      throw new AppError(400, 'Mata kuliah wajib dipilih.');
+    }
 
-    const cleanTitle = judul ? String(judul).trim() : '';
-    const cleanBody = isi_pesan ? String(isi_pesan).trim() : '';
-
-    if (!id_mk || !cleanTitle || !cleanBody) {
-      throw new AppError(400, 'Mata kuliah, judul, dan isi pesan wajib diisi.');
-    }
-    if (cleanTitle.length > MAX_BROADCAST_TITLE_LENGTH || cleanBody.length > MAX_BROADCAST_BODY_LENGTH) {
-      throw new AppError(
-        400,
-        `Judul maksimal ${MAX_BROADCAST_TITLE_LENGTH} karakter dan isi maksimal ${MAX_BROADCAST_BODY_LENGTH} karakter.`
-      );
-    }
-    if (!ALLOWED_CATEGORIES.includes(kategori)) {
-      throw new AppError(400, 'Kategori tidak valid.');
-    }
+    const validated = assertValidBroadcastPayload({ judul, isi_pesan, kategori });
 
     const ownedCourse = await this.courseRepository.findOwnedByDosen(id_mk, actor.id_user);
     if (!ownedCourse) {
       throw new AppError(403, 'Anda tidak mengampu mata kuliah tersebut.');
     }
 
-    return this.broadcastRepository.create({
+    const created = await this.broadcastRepository.create({
       id_mk,
       id_dosen: actor.id_user,
-      judul: cleanTitle,
-      isi_pesan: cleanBody,
-      kategori,
+      judul: validated.judul,
+      isi_pesan: validated.isi_pesan,
+      kategori: validated.kategori,
       courseMeta: ownedCourse,
     });
+
+    // REQ-DSN-4: Kirim push notification otomatis ke mahasiswa mata kuliah tujuan
+    if (this.notificationService) {
+      await this.notificationService.sendCourseBroadcastNotification(created);
+    }
+
+    return created;
   }
 
   async update(actor, broadcastId, { id_mk, kategori = 'UMUM', judul, isi_pesan } = {}) {
@@ -66,29 +75,13 @@ class ManageBroadcastsUseCase {
       throw new AppError(403, 'Hanya Dosen yang dapat mengedit pesan broadcast.');
     }
 
-    const cleanTitle = judul ? String(judul).trim() : '';
-    const cleanBody = isi_pesan ? String(isi_pesan).trim() : '';
-
-    if (
-      !cleanTitle ||
-      !cleanBody ||
-      cleanTitle.length > MAX_BROADCAST_TITLE_LENGTH ||
-      cleanBody.length > MAX_BROADCAST_BODY_LENGTH
-    ) {
-      throw new AppError(
-        400,
-        `Judul (maks ${MAX_BROADCAST_TITLE_LENGTH}) dan isi pesan (maks ${MAX_BROADCAST_BODY_LENGTH}) harus valid.`
-      );
-    }
-    if (!ALLOWED_CATEGORIES.includes(kategori)) {
-      throw new AppError(400, 'Kategori tidak valid.');
-    }
+    const validated = assertValidBroadcastPayload({ judul, isi_pesan, kategori });
 
     const updated = await this.broadcastRepository.updateByOwner(broadcastId, actor.id_user, {
       id_mk: id_mk || null,
-      kategori,
-      judul: cleanTitle,
-      isi_pesan: cleanBody,
+      kategori: validated.kategori,
+      judul: validated.judul,
+      isi_pesan: validated.isi_pesan,
     });
     if (!updated) {
       throw new AppError(404, 'Pesan broadcast tidak ditemukan.');

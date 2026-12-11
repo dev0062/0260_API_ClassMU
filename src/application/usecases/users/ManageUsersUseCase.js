@@ -1,9 +1,10 @@
 const AppError = require('../../../domain/errors/AppError');
+const { DEFAULT_PRODI } = require('../../../domain/constants/srsRules');
 const {
-  ALLOWED_ROLES,
-  MIN_PASSWORD_LENGTH,
-  DEFAULT_PRODI,
-} = require('../../../domain/constants/srsRules');
+  isValidEmail,
+  assertValidRole,
+  assertValidPassword,
+} = require('../../../domain/validators/srsValidators');
 
 /**
  * Use Case Manajemen Pengguna oleh Admin (REQ-ADM-1 s/d REQ-ADM-5).
@@ -14,20 +15,22 @@ class ManageUsersUseCase {
     this.passwordHasher = passwordHasher;
   }
 
-  async listUsers() {
-    return this.userRepository.findAll();
+  async listUsers({ search = '', role = null } = {}) {
+    if (role) {
+      assertValidRole(role);
+    }
+    return this.userRepository.findAll({ search, role });
   }
 
   async createUser({ nomor_induk, nama_lengkap, email, password, role, prodi, is_active = true } = {}) {
     if (!nomor_induk || !nama_lengkap || !email || !password || !role) {
       throw new AppError(400, 'Seluruh kolom wajib harus diisi.');
     }
-    if (!ALLOWED_ROLES.includes(role)) {
-      throw new AppError(400, 'Role pengguna tidak valid.');
+    if (!isValidEmail(email)) {
+      throw new AppError(400, 'Format email tidak valid.');
     }
-    if (String(password).trim().length < MIN_PASSWORD_LENGTH) {
-      throw new AppError(400, `Kata sandi minimal ${MIN_PASSWORD_LENGTH} karakter.`);
-    }
+    assertValidRole(role);
+    assertValidPassword(password, 'Kata sandi');
 
     const password_hash = await this.passwordHasher.hash(String(password));
     try {
@@ -48,12 +51,17 @@ class ManageUsersUseCase {
     }
   }
 
-  async updateUser(id, { nomor_induk, nama_lengkap, email, role, prodi, is_active } = {}) {
+  async updateUser(id, { nomor_induk, nama_lengkap, email, role, prodi, is_active } = {}, actorUserId = null) {
     if (!nomor_induk || !nama_lengkap || !email || !role) {
       throw new AppError(400, 'Nomor induk, nama lengkap, email, dan role wajib diisi.');
     }
-    if (!ALLOWED_ROLES.includes(role)) {
-      throw new AppError(400, 'Role pengguna tidak valid.');
+    if (!isValidEmail(email)) {
+      throw new AppError(400, 'Format email tidak valid.');
+    }
+    assertValidRole(role);
+
+    if (actorUserId && String(actorUserId) === String(id) && is_active === false) {
+      throw new AppError(400, 'Admin tidak dapat menonaktifkan akunnya sendiri yang sedang aktif.');
     }
 
     try {
@@ -78,9 +86,7 @@ class ManageUsersUseCase {
   }
 
   async resetPassword(id, { new_password } = {}) {
-    if (!new_password || String(new_password).trim().length < MIN_PASSWORD_LENGTH) {
-      throw new AppError(400, `Kata sandi baru minimal ${MIN_PASSWORD_LENGTH} karakter.`);
-    }
+    assertValidPassword(new_password, 'Kata sandi baru');
 
     const passwordHash = await this.passwordHasher.hash(String(new_password));
     const ok = await this.userRepository.updatePassword(id, passwordHash);
