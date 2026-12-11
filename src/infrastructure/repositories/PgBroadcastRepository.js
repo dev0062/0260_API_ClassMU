@@ -2,28 +2,64 @@ const { toBroadcastEntity } = require('../../domain/entities/BroadcastEntity');
 
 /**
  * Implementasi Repository PostgreSQL untuk Tabel `info_pengumuman` dan `detail_broadcast`.
+ * Mendukung filter mata kuliah/kategori/pencarian (REQ-MHS-3) dan pagination maks 20 item (SRS 5.1).
  */
 class PgBroadcastRepository {
   constructor(pool) {
     this.pool = pool;
   }
 
-  async findByDosen(dosenId, limit = 50) {
+  async findByDosen(dosenId, { search = '', id_mk = null, kategori = null, limit = 20, offset = 0 } = {}) {
+    const params = [dosenId];
+    const filters = ['p.id_dosen = $1'];
+
+    if (id_mk) {
+      params.push(id_mk);
+      filters.push(`p.id_mk = $${params.length}`);
+    }
+    if (kategori) {
+      params.push(kategori);
+      filters.push(`p.kategori = $${params.length}`);
+    }
+    if (search && search.trim()) {
+      params.push(`%${search.trim()}%`);
+      filters.push(`(LOWER(p.judul) LIKE LOWER($${params.length}) OR LOWER(p.isi_pesan) LIKE LOWER($${params.length}))`);
+    }
+
+    params.push(limit, offset);
     const { rows } = await this.pool.query(
       `SELECT p.id_pengumuman, p.id_mk, mk.kode_mk, mk.nama_mk, mk.kelas, p.id_dosen, u.nama_lengkap AS nama_dosen,
               p.judul, p.isi_pesan, p.kategori, p.created_at, p.updated_at
        FROM info_pengumuman p
        JOIN mata_kuliah mk ON mk.id_mk = p.id_mk
        JOIN users u ON u.id_user = p.id_dosen
-       WHERE p.id_dosen = $1
+       WHERE ${filters.join(' AND ')}
        ORDER BY p.created_at DESC
-       LIMIT $2`,
-      [dosenId, limit]
+       LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params
     );
     return rows.map(toBroadcastEntity);
   }
 
-  async findByMahasiswaKrs(mahasiswaId, limit = 50) {
+  async findByMahasiswaKrs(mahasiswaId, { search = '', id_mk = null, kategori = null, limit = 20, offset = 0 } = {}) {
+    const params = [mahasiswaId];
+    const filters = [];
+
+    if (id_mk) {
+      params.push(id_mk);
+      filters.push(`p.id_mk = $${params.length}`);
+    }
+    if (kategori) {
+      params.push(kategori);
+      filters.push(`p.kategori = $${params.length}`);
+    }
+    if (search && search.trim()) {
+      params.push(`%${search.trim()}%`);
+      filters.push(`(LOWER(p.judul) LIKE LOWER($${params.length}) OR LOWER(p.isi_pesan) LIKE LOWER($${params.length}))`);
+    }
+
+    const whereClause = filters.length > 0 ? `WHERE ${filters.join(' AND ')}` : '';
+    params.push(limit, offset);
     const { rows } = await this.pool.query(
       `SELECT p.id_pengumuman, p.id_mk, mk.kode_mk, mk.nama_mk, mk.kelas, p.id_dosen, u.nama_lengkap AS nama_dosen,
               p.judul, p.isi_pesan, p.kategori, p.created_at, p.updated_at
@@ -31,9 +67,10 @@ class PgBroadcastRepository {
        JOIN mata_kuliah mk ON mk.id_mk = p.id_mk
        JOIN users u ON u.id_user = p.id_dosen
        JOIN krs k ON k.id_mk = p.id_mk AND k.id_mahasiswa = $1
+       ${whereClause}
        ORDER BY p.created_at DESC
-       LIMIT $2`,
-      [mahasiswaId, limit]
+       LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params
     );
     return rows.map(toBroadcastEntity);
   }

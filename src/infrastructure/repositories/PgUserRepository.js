@@ -1,7 +1,7 @@
 const { toPublicUser } = require('../../domain/entities/UserEntity');
 
 /**
- * Implementasi Repository PostgreSQL untuk Tabel `users`.
+ * Implementasi Repository PostgreSQL untuk Tabel `users` (mendukung pencarian & filter REQ-ADM-2).
  */
 class PgUserRepository {
   constructor(pool) {
@@ -19,11 +19,28 @@ class PgUserRepository {
     return rows[0] || null;
   }
 
-  async findAll() {
+  async findAll({ search = '', role = null } = {}) {
+    const conditions = [];
+    const params = [];
+
+    if (role) {
+      params.push(role);
+      conditions.push(`role = $${params.length}`);
+    }
+    if (search && search.trim()) {
+      params.push(`%${search.trim()}%`);
+      conditions.push(
+        `(LOWER(nama_lengkap) LIKE LOWER($${params.length}) OR LOWER(nomor_induk) LIKE LOWER($${params.length}) OR LOWER(email) LIKE LOWER($${params.length}))`
+      );
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const { rows } = await this.pool.query(
       `SELECT id_user, nomor_induk, nama_lengkap, email, role, prodi, is_active, created_at, updated_at
        FROM users
-       ORDER BY created_at DESC`
+       ${whereClause}
+       ORDER BY created_at DESC`,
+      params
     );
     return rows.map(toPublicUser);
   }
