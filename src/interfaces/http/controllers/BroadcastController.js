@@ -13,7 +13,7 @@ class BroadcastController {
 
   async list(req, res, next) {
     try {
-      const broadcasts = await this.manageBroadcastsUseCase.listByRole(req.user);
+      const broadcasts = await this.manageBroadcastsUseCase.listByRole(req.user, req.query || {});
       return res.json(broadcasts);
     } catch (err) {
       return next(err);

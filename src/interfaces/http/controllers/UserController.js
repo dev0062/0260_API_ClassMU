@@ -11,9 +11,10 @@ class UserController {
     this.remove = this.remove.bind(this);
   }
 
-  async list(_req, res, next) {
+  async list(req, res, next) {
     try {
-      const users = await this.manageUsersUseCase.listUsers();
+      const { search, role } = req.query || {};
+      const users = await this.manageUsersUseCase.listUsers({ search, role });
       return res.json(users);
     } catch (err) {
       return next(err);
@@ -31,7 +32,8 @@ class UserController {
 
   async update(req, res, next) {
     try {
-      const updated = await this.manageUsersUseCase.updateUser(req.params.id, req.body);
+      const actorId = req.user ? req.user.id_user : null;
+      const updated = await this.manageUsersUseCase.updateUser(req.params.id, req.body, actorId);
       return res.json(updated);
     } catch (err) {
       return next(err);
