@@ -27,7 +27,7 @@ Backend ini melayani pertukaran data berformat JSON dengan autentikasi **JWT (`A
 │   │   └── validators/srsValidators.js          # Validasi email, role, payload broadcast, pagination maks 20
 │   ├── application/                             # Use Cases per modul SRS
 │   │   └── usecases/
-│   │       ├── auth/LoginUseCase.js             # REQ-AUTH-1..4
+│   │       ├── auth/                            # LoginUseCase, GetCurrentProfileUseCase, UpdateFcmTokenUseCase
 │   │       ├── users/ManageUsersUseCase.js      # REQ-ADM-1..5
 │   │       ├── courses/GetCoursesByRoleUseCase.js # REQ-DSN-1 & REQ-MHS-1
 │   │       └── broadcasts/ManageBroadcastsUseCase.js # REQ-DSN-1..5 & REQ-MHS-1..5
@@ -42,6 +42,7 @@ Backend ini melayani pertukaran data berformat JSON dengan autentikasi **JWT (`A
 │   ├── container.js                             # Composition Root (DI Wiring)
 │   └── server.js                                # Bootstrap Express server
 └── tests/
+    ├── auth_and_detail.test.js                  # Unit test profil aktif, token FCM, & detail broadcast
     ├── controllers.test.js                      # Unit test HTTP Controllers
     ├── domain.test.js                           # Unit test Domain Entities & SRS Validators
     ├── middleware.test.js                       # Unit test JWT, RBAC, 404, ErrorHandler
@@ -70,13 +71,16 @@ Backend ini melayani pertukaran data berformat JSON dengan autentikasi **JWT (`A
 |---|---|---|---|
 | `GET` | `/api/health` | Publik | Cek status server |
 | `POST` | `/api/auth/login` | Semua | Login & dapatkan token JWT |
+| `GET` | `/api/auth/me` | Semua | Profil pengguna aktif & validasi sesi |
+| `PUT` | `/api/auth/fcm-token` | Semua | Simpan/perbarui token FCM perangkat |
 | `GET` | `/api/users` | Admin | Daftar seluruh akun pengguna |
 | `POST` | `/api/users` | Admin | Tambah akun baru (validasi duplikat) |
 | `PUT` | `/api/users/:id` | Admin | Perbarui profil, role, & status akun |
 | `POST` | `/api/users/:id/reset-password` | Admin | Reset kata sandi pengguna |
 | `DELETE` | `/api/users/:id` | Admin | Hapus pengguna (selain akun sendiri) |
 | `GET` | `/api/courses` | Dosen, Mahasiswa | Daftar mata kuliah diampu / KRS |
-| `GET` | `/api/broadcasts` | Dosen, Mahasiswa | Daftar pengumuman perkuliahan |
+| `GET` | `/api/broadcasts` | Dosen, Mahasiswa | Daftar pengumuman perkuliahan (+ status baca) |
+| `GET` | `/api/broadcasts/:id` | Dosen, Mahasiswa | Detail satu pengumuman sesuai hak akses |
 | `POST` | `/api/broadcasts` | Dosen | Buat pesan broadcast baru |
 | `PUT` | `/api/broadcasts/:id` | Dosen | Edit pesan broadcast (`updated_at`) |
 | `DELETE` | `/api/broadcasts/:id` | Dosen | Hapus pesan broadcast |
@@ -98,3 +102,4 @@ Berikut adalah linimasa pengembangan repositori Backend API ClassMU:
 
 📅 **Minggu 5 (14 Desember 2026)**
 - **Pembersihan Nilai Hardcoded & Riwayat Git** (`df43c0f`): Penghapusan seed SQL hardcoded (termasuk dari riwayat Git), penghapusan fallback `JWT_SECRET` hardcoded pada `JwtTokenService.js` (wajib dari `.env`), dan penghapusan default prodi hardcoded pada skema PostgreSQL serta konstanta domain.
+- **Endpoint Profil Aktif, Token FCM & Detail Broadcast + Status Baca** (`f092a63`, `67ca533`, `ade756e`, `9f55f28`, `f5d1d68`, `597ae4d`, `a74e345`, `5cb1d43`, `0bcd7b1`): Penambahan `GET /api/auth/me` (`GetCurrentProfileUseCase`), `PUT /api/auth/fcm-token` (`UpdateFcmTokenUseCase`), `LEFT JOIN detail_broadcast` (`is_read`/`read_at`), `GET /api/broadcasts/:id` berproteksi RBAC, unit test `auth_and_detail.test.js` (total **12/12 lulus**), serta pembaruan `docs/API_ENDPOINTS.md`.
