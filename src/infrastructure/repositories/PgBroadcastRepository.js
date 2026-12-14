@@ -1,8 +1,10 @@
 const { toBroadcastEntity } = require('../../domain/entities/BroadcastEntity');
+const { USER_ROLES } = require('../../domain/constants/srsRules');
 
 /**
  * Implementasi Repository PostgreSQL untuk Tabel `info_pengumuman` dan `detail_broadcast`.
- * Mendukung filter mata kuliah/kategori/pencarian (REQ-MHS-3) dan pagination maks 20 item (SRS 5.1).
+ * Mendukung filter mata kuliah/kategori/pencarian (REQ-MHS-3), status baca (REQ-MHS-2),
+ * detail pengumuman (REQ-MHS-4), dan pagination maks 20 item (SRS 5.1).
  */
 class PgBroadcastRepository {
   constructor(pool) {
@@ -62,17 +64,50 @@ class PgBroadcastRepository {
     params.push(limit, offset);
     const { rows } = await this.pool.query(
       `SELECT p.id_pengumuman, p.id_mk, mk.kode_mk, mk.nama_mk, mk.kelas, p.id_dosen, u.nama_lengkap AS nama_dosen,
-              p.judul, p.isi_pesan, p.kategori, p.created_at, p.updated_at
+              p.judul, p.isi_pesan, p.kategori, p.created_at, p.updated_at,
+              COALESCE(db.is_read, FALSE) AS is_read, db.read_at
        FROM info_pengumuman p
        JOIN mata_kuliah mk ON mk.id_mk = p.id_mk
        JOIN users u ON u.id_user = p.id_dosen
        JOIN krs k ON k.id_mk = p.id_mk AND k.id_mahasiswa = $1
+       LEFT JOIN detail_broadcast db ON db.id_pengumuman = p.id_pengumuman AND db.id_mahasiswa = $1
        ${whereClause}
        ORDER BY p.created_at DESC
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params
     );
     return rows.map(toBroadcastEntity);
+  }
+
+  async findByIdForRole(broadcastId, actor) {
+    if (actor.role === USER_ROLES.DOSEN) {
+      const { rows } = await this.pool.query(
+        `SELECT p.id_pengumuman, p.id_mk, mk.kode_mk, mk.nama_mk, mk.kelas, p.id_dosen, u.nama_lengkap AS nama_dosen,
+                p.judul, p.isi_pesan, p.kategori, p.created_at, p.updated_at
+         FROM info_pengumuman p
+         JOIN mata_kuliah mk ON mk.id_mk = p.id_mk
+         JOIN users u ON u.id_user = p.id_dosen
+         WHERE p.id_pengumuman = $1 AND p.id_dosen = $2
+         LIMIT 1`,
+        [broadcastId, actor.id_user]
+      );
+      return rows[0] ? toBroadcastEntity(rows[0]) : null;
+    }
+
+    const { rows } = await this.pool.query(
+      `SELECT p.id_pengumuman, p.id_mk, mk.kode_mk, mk.nama_mk, mk.kelas, p.id_dosen, u.nama_lengkap AS nama_dosen,
+              p.judul, p.isi_pesan, p.kategori, p.created_at, p.updated_at,
+              COALESCE(db.is_read, FALSE) AS is_read, db.read_at
+       FROM info_pengumuman p
+       JOIN mata_kuliah mk ON mk.id_mk = p.id_mk
+       JOIN users u ON u.id_user = p.id_dosen
+       JOIN krs k ON k.id_mk = p.id_mk AND k.id_mahasiswa = $2
+       LEFT JOIN detail_broadcast db ON db.id_pengumuman = p.id_pengumuman AND db.id_mahasiswa = $2
+       WHERE p.id_pengumuman = $1
+       LIMIT 1`,
+      [broadcastId, actor.id_user]
+    );
+    return rows[0] ? toBroadcastEntity(rows[0]) : null;
   }
 
   async create({ id_mk, id_dosen, judul, isi_pesan, kategori, courseMeta }) {
