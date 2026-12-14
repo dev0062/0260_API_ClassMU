@@ -19,6 +19,17 @@ class PgUserRepository {
     return rows[0] || null;
   }
 
+  async findById(id) {
+    const { rows } = await this.pool.query(
+      `SELECT id_user, nomor_induk, nama_lengkap, email, role, prodi, is_active, created_at, updated_at
+       FROM users
+       WHERE id_user = $1
+       LIMIT 1`,
+      [id]
+    );
+    return rows[0] ? toPublicUser(rows[0]) : null;
+  }
+
   async findAll({ search = '', role = null } = {}) {
     const conditions = [];
     const params = [];
@@ -70,6 +81,14 @@ class PgUserRepository {
     const result = await this.pool.query(
       'UPDATE users SET password_hash = $1 WHERE id_user = $2',
       [passwordHash, id]
+    );
+    return result.rowCount > 0;
+  }
+
+  async updateFcmToken(id, fcmToken) {
+    const result = await this.pool.query(
+      'UPDATE users SET fcm_token = $1 WHERE id_user = $2',
+      [fcmToken, id]
     );
     return result.rowCount > 0;
   }
