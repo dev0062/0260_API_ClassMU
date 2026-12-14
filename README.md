@@ -14,8 +14,7 @@ Backend ini melayani pertukaran data berformat JSON dengan autentikasi **JWT (`A
 ```text
 0260_API_ClassMU/
 ├── database/
-│   ├── schema_postgresql.sql                    # Skema relasional PostgreSQL 3NF (5 tabel)
-│   └── seed_postgresql.sql                      # Seed data awal 3NF selaras DummyData Android
+│   └── schema_postgresql.sql                    # Skema relasional PostgreSQL 3NF (5 tabel)
 ├── docs/
 │   └── API_ENDPOINTS.md                         # Spesifikasi kontrak endpoint & query parameters
 ├── src/
@@ -93,6 +92,9 @@ Berikut adalah linimasa pengembangan repositori Backend API ClassMU:
 - **Endpoint REST API Lengkap** (`1618b25`, `5d26fa3`, `000ce1c`, `b6ecf3c`, `f54b074`): Implementasi endpoint autentikasi dengan bcrypt (`authRoutes.js`), CRUD manajemen user Admin & reset password (`userRoutes.js`), mata kuliah diampu/KRS (`courseRoutes.js`), CRUD broadcast & pencatatan status baca (`broadcastRoutes.js`), serta registrasi server Express (`server.js`).
 
 📅 **Minggu 4 (11 Desember 2026)**
-- **Domain, Validators & Infrastructure Layer Clean Architecture** (`391c198`, `e259d25`, `07a7960`, `6547819`, `ec31597`, `9e10736`): Pemisahan konstanta aturan SRS (`srsRules.js`), `AppError`, entitas (`UserEntity`, `CourseEntity`, `BroadcastEntity`), validator SRS (`srsValidators.js` + pagination maks 20/halaman sesuai SRS 5.1), seed SQL (`database/seed_postgresql.sql`), repository PostgreSQL dengan pencarian/filter (`REQ-ADM-2` & `REQ-MHS-3`), serta adapter notifikasi FCM (`ConsoleNotificationService` untuk `REQ-DSN-4`).
-- **Application Use Cases & Interfaces HTTP Layer** (`30d21df`, `c4c139c`, `b2380d1`, `079a654`, `de9255a`, `abd8c8e`, `86ea83d`): Implementasi Use Cases terpisah (`LoginUseCase`, `ManageUsersUseCase`, `GetCoursesByRoleUseCase`, `ManageBroadcastsUseCase`), controller/route/middleware terpusat termasuk `HealthController` & `notFoundHandler` (404), serta Composition Root di `src/container.js` dan `src/server.js`.
-- **Unit Testing Menyeluruh & Kontrak Endpoint** (`3d2723f`, `598e399`, `01ba100`, `fb995a8`, `6c05de7`): Penambahan 5 suite unit test native Node (`npm test`, 9/9 lulus untuk Use Cases, Domain Entities/Validators, Notifikasi, Middleware, dan Controllers) serta dokumentasi `docs/API_ENDPOINTS.md`.
+- **Domain, Validators & Infrastructure Layer Clean Architecture** (`391c198`, `e259d25`, `07a7960`, `36bfc80`, `cf6377a`): Pemisahan konstanta aturan SRS (`srsRules.js`), `AppError`, entitas (`UserEntity`, `CourseEntity`, `BroadcastEntity`), validator SRS (`srsValidators.js` + pagination maks 20/halaman sesuai SRS 5.1), repository PostgreSQL dengan pencarian/filter (`REQ-ADM-2` & `REQ-MHS-3`), serta adapter notifikasi FCM (`ConsoleNotificationService` untuk `REQ-DSN-4`).
+- **Application Use Cases & Interfaces HTTP Layer** (`30d21df`, `c4c139c`, `b2380d1`, `0f628cd`, `e0d68b3`, `22af618`, `634c710`): Implementasi Use Cases terpisah (`LoginUseCase`, `ManageUsersUseCase`, `GetCoursesByRoleUseCase`, `ManageBroadcastsUseCase`), controller/route/middleware terpusat termasuk `HealthController` & `notFoundHandler` (404), serta Composition Root di `src/container.js` dan `src/server.js`.
+- **Unit Testing Menyeluruh & Kontrak Endpoint** (`3d2723f`, `6628602`, `0636ba1`, `6a39a47`, `051a17c`): Penambahan 5 suite unit test native Node (`npm test`, 9/9 lulus untuk Use Cases, Domain Entities/Validators, Notifikasi, Middleware, dan Controllers) serta dokumentasi `docs/API_ENDPOINTS.md`.
+
+📅 **Minggu 5 (14 Desember 2026)**
+- **Pembersihan Nilai Hardcoded & Riwayat Git** (`df43c0f`): Penghapusan seed SQL hardcoded (termasuk dari riwayat Git), penghapusan fallback `JWT_SECRET` hardcoded pada `JwtTokenService.js` (wajib dari `.env`), dan penghapusan default prodi hardcoded pada skema PostgreSQL serta konstanta domain.
