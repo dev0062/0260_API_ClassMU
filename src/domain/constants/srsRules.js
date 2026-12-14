@@ -14,7 +14,7 @@ const ALLOWED_CATEGORIES = Object.freeze(['JADWAL', 'TUGAS', 'RUANGAN', 'UMUM'])
 const MAX_BROADCAST_TITLE_LENGTH = 100;
 const MAX_BROADCAST_BODY_LENGTH = 1000;
 const MIN_PASSWORD_LENGTH = 6;
-const DEFAULT_PRODI = 'Teknologi Informasi';
+const DEFAULT_PRODI = '';
 
 module.exports = {
   USER_ROLES,
