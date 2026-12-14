@@ -7,6 +7,8 @@ const PgCourseRepository = require('./infrastructure/repositories/PgCourseReposi
 const PgBroadcastRepository = require('./infrastructure/repositories/PgBroadcastRepository');
 
 const LoginUseCase = require('./application/usecases/auth/LoginUseCase');
+const GetCurrentProfileUseCase = require('./application/usecases/auth/GetCurrentProfileUseCase');
+const UpdateFcmTokenUseCase = require('./application/usecases/auth/UpdateFcmTokenUseCase');
 const ManageUsersUseCase = require('./application/usecases/users/ManageUsersUseCase');
 const GetCoursesByRoleUseCase = require('./application/usecases/courses/GetCoursesByRoleUseCase');
 const ManageBroadcastsUseCase = require('./application/usecases/broadcasts/ManageBroadcastsUseCase');
@@ -37,6 +39,12 @@ function createContainer() {
     passwordHasher,
     tokenService,
   });
+  const getCurrentProfileUseCase = new GetCurrentProfileUseCase({
+    userRepository,
+  });
+  const updateFcmTokenUseCase = new UpdateFcmTokenUseCase({
+    userRepository,
+  });
   const manageUsersUseCase = new ManageUsersUseCase({
     userRepository,
     passwordHasher,
@@ -53,7 +61,11 @@ function createContainer() {
   // HTTP Interfaces
   const authenticateToken = createAuthenticateToken(tokenService);
   const healthController = new HealthController({ pool });
-  const authController = new AuthController({ loginUseCase });
+  const authController = new AuthController({
+    loginUseCase,
+    getCurrentProfileUseCase,
+    updateFcmTokenUseCase,
+  });
   const userController = new UserController({ manageUsersUseCase });
   const courseController = new CourseController({ getCoursesByRoleUseCase });
   const broadcastController = new BroadcastController({ manageBroadcastsUseCase });

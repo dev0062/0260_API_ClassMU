@@ -5,12 +5,18 @@ const { requireRole } = require('../middleware/authMiddleware');
 function createBroadcastRouter({ broadcastController, authenticateToken }) {
   const router = express.Router();
 
-  // GET /api/broadcasts (Hanya Mahasiswa & Dosen — Admin tidak punya akses sesuai SRS 2.5)
+  // GET /api/broadcasts & /api/broadcasts/:id (Hanya Mahasiswa & Dosen — Admin tidak punya akses sesuai SRS 2.5)
   router.get(
     '/',
     authenticateToken,
     requireRole(USER_ROLES.MAHASISWA, USER_ROLES.DOSEN),
     broadcastController.list
+  );
+  router.get(
+    '/:id',
+    authenticateToken,
+    requireRole(USER_ROLES.MAHASISWA, USER_ROLES.DOSEN),
+    broadcastController.detail
   );
 
   // CRUD Broadcast khusus DOSEN (REQ-DSN-1..5)
