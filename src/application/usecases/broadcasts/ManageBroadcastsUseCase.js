@@ -38,6 +38,17 @@ class ManageBroadcastsUseCase {
     throw new AppError(403, 'Admin tidak memiliki akses ke modul broadcast perkuliahan.');
   }
 
+  async getDetail(actor, broadcastId) {
+    if (actor.role !== USER_ROLES.DOSEN && actor.role !== USER_ROLES.MAHASISWA) {
+      throw new AppError(403, 'Admin tidak memiliki akses ke detail broadcast perkuliahan.');
+    }
+    const detail = await this.broadcastRepository.findByIdForRole(broadcastId, actor);
+    if (!detail) {
+      throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
+    }
+    return detail;
+  }
+
   async create(actor, { id_mk, kategori = 'UMUM', judul, isi_pesan } = {}) {
     if (actor.role !== USER_ROLES.DOSEN) {
       throw new AppError(403, 'Hanya Dosen yang dapat mengirim pesan broadcast.');
