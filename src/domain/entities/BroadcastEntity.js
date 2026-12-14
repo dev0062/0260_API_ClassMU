@@ -1,5 +1,5 @@
 /**
- * Pemetaan entitas InfoPengumuman sesuai Kamus Data SRS.
+ * Pemetaan entitas InfoPengumuman + status baca DetailBroadcast sesuai Kamus Data SRS.
  */
 function toBroadcastEntity(row) {
   return {
@@ -15,6 +15,8 @@ function toBroadcastEntity(row) {
     kategori: row.kategori,
     created_at: row.created_at,
     updated_at: row.updated_at || null,
+    ...(typeof row.is_read === 'boolean' ? { is_read: row.is_read } : {}),
+    ...(row.read_at !== undefined ? { read_at: row.read_at || null } : {}),
   };
 }
 
