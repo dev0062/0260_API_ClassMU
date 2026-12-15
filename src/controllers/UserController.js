@@ -13,9 +13,10 @@ const PROFILE_INCLUDES = [
  * Controller Manajemen User oleh Admin — CRUDS + Status Aktif/Nonaktif + Reset Password (REQ-ADM-1..5).
  */
 class UserController {
-  constructor({ models, passwordHasher }) {
+  constructor({ models, passwordHasher, realtimeHub = null }) {
     this.models = models;
     this.passwordHasher = passwordHasher;
+    this.realtimeHub = realtimeHub;
     this.list = this.list.bind(this);
     this.detail = this.detail.bind(this);
     this.create = this.create.bind(this);
@@ -144,7 +145,9 @@ class UserController {
       });
 
       const fullUser = await this.models.User.findByPk(createdUserId, { include: PROFILE_INCLUDES });
-      return res.status(201).json(toUserDto(fullUser));
+      const dto = toUserDto(fullUser);
+      this.realtimeHub?.publish('users_updated', { id_user: dto.id_user });
+      return res.status(201).json(dto);
     } catch (err) {
       return next(err);
     }
@@ -216,7 +219,9 @@ class UserController {
       });
 
       const updated = await this.models.User.findByPk(existing.userid, { include: PROFILE_INCLUDES });
-      return res.json(toUserDto(updated));
+      const dto = toUserDto(updated);
+      this.realtimeHub?.publish('users_updated', { id_user: dto.id_user });
+      return res.json(dto);
     } catch (err) {
       return next(err);
     }
@@ -240,7 +245,9 @@ class UserController {
       }
 
       await existing.update({ is_active: nextActive });
-      return res.json(toUserDto(existing));
+      const dto = toUserDto(existing);
+      this.realtimeHub?.publish('users_updated', { id_user: dto.id_user });
+      return res.json(dto);
     } catch (err) {
       return next(err);
     }
@@ -284,6 +291,7 @@ class UserController {
         await this._deleteRoleProfiles(existing.userid, transaction);
         await this.models.User.destroy({ where: { userid: existing.userid }, transaction });
       });
+      this.realtimeHub?.publish('users_updated', { id_user: String(targetUserId) });
 
       return res.status(204).send();
     } catch (err) {

@@ -9,9 +9,10 @@ const { toBroadcastDto } = require('../utils/dtoMapper');
  * Mendukung upload lampiran gambar <= 2 MB (Multer), status baca, & reaksi emoji 1-pilihan (SRS v0.2).
  */
 class BroadcastController {
-  constructor({ models, notificationService = null }) {
+  constructor({ models, notificationService = null, realtimeHub = null }) {
     this.models = models;
     this.notificationService = notificationService;
+    this.realtimeHub = realtimeHub;
     this.list = this.list.bind(this);
     this.detail = this.detail.bind(this);
     this.create = this.create.bind(this);
@@ -217,6 +218,7 @@ class BroadcastController {
       if (this.notificationService) {
         await this.notificationService.sendCourseBroadcastNotification(dto);
       }
+      this.realtimeHub?.publish('broadcast_created', { id_pengumuman: dto.id_pengumuman });
 
       return res.status(201).json(dto);
     } catch (err) {
@@ -273,7 +275,9 @@ class BroadcastController {
       const refreshed = await this.models.InfoBroadcast.findByPk(existing.broadcastid, {
         include: this._broadcastIncludes(),
       });
-      return res.json(toBroadcastDto(refreshed, actor.id_user));
+      const dto = toBroadcastDto(refreshed, actor.id_user);
+      this.realtimeHub?.publish('broadcast_updated', { id_pengumuman: dto.id_pengumuman });
+      return res.json(dto);
     } catch (err) {
       return next(err);
     }
@@ -293,6 +297,7 @@ class BroadcastController {
         where: { broadcastid: req.params.id, dosenid: dosen.dosenid },
       });
       if (!deleted) throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
+      this.realtimeHub?.publish('broadcast_deleted', { id_pengumuman: String(req.params.id) });
 
       return res.status(204).send();
     } catch (err) {
@@ -382,6 +387,10 @@ class BroadcastController {
         if (row.reaction) reactionsByUser[String(row.userid)] = row.reaction;
       }
 
+      this.realtimeHub?.publish('broadcast_reaction', {
+        id_pengumuman: String(broadcast.broadcastid),
+      });
+
       return res.json({
         id_pengumuman: String(broadcast.broadcastid),
         reaction: nextReaction,
@@ -431,6 +440,9 @@ class BroadcastController {
         { reaction: null },
         { where: { broadcastid: req.params.id, userid: req.user.id_user } }
       );
+      this.realtimeHub?.publish('broadcast_reaction', {
+        id_pengumuman: String(req.params.id),
+      });
       return res.status(204).send();
     } catch (err) {
       return next(err);

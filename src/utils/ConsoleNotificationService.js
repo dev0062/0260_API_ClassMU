@@ -1,17 +1,20 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-let firebaseAdmin = null;
+let firebaseAppApi = null;
+let firebaseMessagingApi = null;
 try {
-  firebaseAdmin = require('firebase-admin');
+  firebaseAppApi = require('firebase-admin/app');
+  firebaseMessagingApi = require('firebase-admin/messaging');
 } catch (_err) {
-  firebaseAdmin = null;
+  firebaseAppApi = null;
+  firebaseMessagingApi = null;
 }
 
 /**
  * Layanan Push Notification Firebase Cloud Messaging (SRS 4.3 & REQ-DSN-4).
  * Tetap menggunakan PostgreSQL untuk membaca daftar token perangkat mahasiswa (`mahasiswa.fcm_token`),
- * lalu mengirim notifikasi via Firebase Admin SDK bila credential Service Account tersedia.
+ * lalu mengirim notifikasi via Firebase Admin SDK v13 bila credential Service Account tersedia.
  */
 class ConsoleNotificationService {
   constructor({ logger = console, models = null } = {}) {
@@ -19,16 +22,14 @@ class ConsoleNotificationService {
     this.models = models;
     this.dispatchedEvents = [];
     this._messaging = null;
-    this._initialized = false;
   }
 
   _getMessaging() {
-    if (this._initialized) return this._messaging;
-    this._initialized = true;
+    if (this._messaging) return this._messaging;
+    if (!firebaseAppApi || !firebaseMessagingApi) return null;
 
-    if (!firebaseAdmin) return null;
-    if (firebaseAdmin.apps && firebaseAdmin.apps.length > 0) {
-      this._messaging = firebaseAdmin.messaging();
+    if (firebaseAppApi.getApps().length > 0) {
+      this._messaging = firebaseMessagingApi.getMessaging();
       return this._messaging;
     }
 
@@ -54,15 +55,15 @@ class ConsoleNotificationService {
 
     if (!serviceAccount) return null;
 
-    firebaseAdmin.initializeApp({
-      credential: firebaseAdmin.credential.cert(serviceAccount),
+    firebaseAppApi.initializeApp({
+      credential: firebaseAppApi.cert(serviceAccount),
     });
-    this._messaging = firebaseAdmin.messaging();
+    this._messaging = firebaseMessagingApi.getMessaging();
     return this._messaging;
   }
 
   async _findEnrolledMahasiswaTokens(mkid) {
-    if (!this.models?.Krs || !this.models?.User || !this.models?.Mahasiswa) return [];
+    if (!this.models?.Krs || !this.models?.Mahasiswa) return [];
     const krsRows = await this.models.Krs.findAll({
       where: { mkid: Number(mkid) },
       attributes: ['userid'],
@@ -114,6 +115,13 @@ class ConsoleNotificationService {
           tokens,
           notification: { title, body },
           data: dataPayload,
+          android: {
+            priority: 'high',
+            notification: {
+              channelId: 'classmu_broadcast_channel',
+              priority: 'high',
+            },
+          },
         });
         if (this.logger && typeof this.logger.info === 'function') {
           this.logger.info(`[FCM-Sent] multicast success=${result.successCount} failure=${result.failureCount}`);
@@ -123,6 +131,13 @@ class ConsoleNotificationService {
           topic: payload.topic,
           notification: { title, body },
           data: dataPayload,
+          android: {
+            priority: 'high',
+            notification: {
+              channelId: 'classmu_broadcast_channel',
+              priority: 'high',
+            },
+          },
         });
         if (this.logger && typeof this.logger.info === 'function') {
           this.logger.info(`[FCM-Sent] topic=${payload.topic}`);

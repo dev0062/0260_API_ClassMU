@@ -7,8 +7,9 @@ const { toKrsDto } = require('../utils/dtoMapper');
  * Controller KRS Mahasiswa (CRUDS lengkap: Admin kelola semua KRS; Mahasiswa lihat/kelola KRS miliknya).
  */
 class KrsController {
-  constructor({ models }) {
+  constructor({ models, realtimeHub = null }) {
     this.models = models;
+    this.realtimeHub = realtimeHub;
     this.list = this.list.bind(this);
     this.detail = this.detail.bind(this);
     this.create = this.create.bind(this);
@@ -123,6 +124,7 @@ class KrsController {
         semester: cleanSemester,
       });
       const full = await this.models.Krs.findByPk(created.krsid, { include: this._krsIncludes() });
+      this.realtimeHub?.publish('krs', { action: 'create', id_krs: String(created.krsid) });
       return res.status(201).json(toKrsDto(full));
     } catch (err) {
       return next(err);
@@ -153,6 +155,7 @@ class KrsController {
 
       await existing.update({ mkid: nextMkId, semester: nextSemester });
       const updated = await this.models.Krs.findByPk(existing.krsid, { include: this._krsIncludes() });
+      this.realtimeHub?.publish('krs', { action: 'update', id_krs: String(existing.krsid) });
       return res.json(toKrsDto(updated));
     } catch (err) {
       return next(err);
@@ -170,6 +173,7 @@ class KrsController {
       }
 
       await existing.destroy();
+      this.realtimeHub?.publish('krs', { action: 'delete', id_krs: String(req.params.id) });
       return res.status(204).send();
     } catch (err) {
       return next(err);

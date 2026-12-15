@@ -6,6 +6,7 @@ const createCourseRouter = require('./courseRoutes');
 const createKrsRouter = require('./krsRoutes');
 const createBroadcastRouter = require('./broadcastRoutes');
 const createUploadRouter = require('./uploadRoutes');
+const createEventRouter = require('./eventRoutes');
 
 /**
  * Router utama Express.js -> Middleware -> Controller.
@@ -19,6 +20,9 @@ function createApiRouter(deps) {
   router.use('/krs', createKrsRouter(deps));
   router.use('/broadcasts', createBroadcastRouter(deps));
   router.use('/uploads', createUploadRouter(deps));
+  if (deps.realtimeHub) {
+    router.use('/events', createEventRouter(deps));
+  }
   return router;
 }
 

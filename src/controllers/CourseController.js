@@ -7,8 +7,9 @@ const { toCourseDto } = require('../utils/dtoMapper');
  * Controller Mata Kuliah (CRUDS lengkap: Admin kelola MK; Dosen/Mahasiswa baca sesuai kelas/KRS).
  */
 class CourseController {
-  constructor({ models }) {
+  constructor({ models, realtimeHub = null }) {
     this.models = models;
+    this.realtimeHub = realtimeHub;
     this.list = this.list.bind(this);
     this.detail = this.detail.bind(this);
     this.create = this.create.bind(this);
@@ -131,6 +132,7 @@ class CourseController {
       const full = await this.models.MataKuliah.findByPk(created.mkid, {
         include: this._dosenInclude(),
       });
+      this.realtimeHub?.publish('course', { action: 'create', id_mk: String(created.mkid) });
       return res.status(201).json(toCourseDto(full));
     } catch (err) {
       return next(err);
@@ -162,6 +164,7 @@ class CourseController {
       const updated = await this.models.MataKuliah.findByPk(existing.mkid, {
         include: this._dosenInclude(),
       });
+      this.realtimeHub?.publish('course', { action: 'update', id_mk: String(existing.mkid) });
       return res.json(toCourseDto(updated));
     } catch (err) {
       return next(err);
@@ -176,6 +179,7 @@ class CourseController {
       if (!deleted) {
         throw new AppError(404, 'Mata kuliah tidak ditemukan.');
       }
+      this.realtimeHub?.publish('course', { action: 'delete', id_mk: String(req.params.id) });
       return res.status(204).send();
     } catch (err) {
       return next(err);

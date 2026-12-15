@@ -3,10 +3,12 @@ const assert = require('node:assert/strict');
 
 const ConsoleNotificationService = require('../src/utils/ConsoleNotificationService');
 const BroadcastController = require('../src/controllers/BroadcastController');
+const RealtimeHub = require('../src/utils/realtimeHub');
 
 test('REQ-DSN-4: Pembuatan broadcast melalui BroadcastController memicu notifikasi topik mata kuliah', async () => {
-  const silentLogger = { info() {} };
+  const silentLogger = { info() {}, warn() {}, error() {} };
   const notificationService = new ConsoleNotificationService({ logger: silentLogger });
+  notificationService._getMessaging = () => null;
 
   const controller = new BroadcastController({
     models: {
@@ -62,4 +64,30 @@ test('REQ-DSN-4: Pembuatan broadcast melalui BroadcastController memicu notifika
   assert.equal(notificationService.dispatchedEvents.length, 1);
   assert.equal(notificationService.dispatchedEvents[0].topic, 'course_5');
   assert.equal(notificationService.dispatchedEvents[0].notification.title, '[RUANGAN] Pindah ke Lab 302');
+});
+
+test('RealtimeHub mengirim event sync ke subscriber SSE dan membersihkan koneksi saat ditutup', () => {
+  const hub = new RealtimeHub();
+  const chunks = [];
+  const listeners = {};
+  const fakeReq = {
+    on(event, cb) {
+      listeners[event] = cb;
+    },
+  };
+  const fakeRes = {
+    writeHead() {},
+    write(chunk) { chunks.push(chunk); },
+  };
+
+  hub.subscribe(fakeReq, fakeRes);
+  assert.equal(hub.listenerCount('sync'), 1);
+  assert.ok(chunks.some((c) => c.includes('event: connected')));
+
+  hub.publish('reaction', { id_pengumuman: '42' });
+  assert.equal(hub.listenerCount('sync'), 1);
+  assert.ok(chunks.some((c) => c.includes('event: sync') && c.includes('"type":"reaction"')));
+
+  listeners.close();
+  assert.equal(hub.listenerCount('sync'), 0);
 });
