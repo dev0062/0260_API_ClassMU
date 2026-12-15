@@ -1,6 +1,6 @@
 # ClassMU API — Backend REST API & PostgreSQL
 
-Repositori Backend REST API untuk aplikasi mobile **ClassMU (Sistem Broadcast Message Info Perkuliahan)** menggunakan **Node.js (Express)**, **PostgreSQL (3NF)**, dan pola **Clean Architecture**.
+Repositori Backend REST API untuk aplikasi mobile **ClassMU (Sistem Broadcast Message Info Perkuliahan)** menggunakan **Node.js (Express)**, **PostgreSQL (3NF)**, **ORM Sequelize**, dan pola **Clean Architecture** sederhana.
 
 ## 1. Deskripsi Layanan
 
@@ -19,34 +19,41 @@ Backend ini melayani pertukaran data berformat JSON dengan autentikasi **JWT (`A
 │   └── API_ENDPOINTS.md                         # Spesifikasi kontrak endpoint & query parameters
 ├── src/
 │   ├── config/
-│   │   └── db.js                                # Pool koneksi PostgreSQL
+│   │   └── database.js                          # Koneksi PostgreSQL via Sequelize ORM
 │   ├── domain/                                  # Aturan bisnis & entitas murni SRS
 │   │   ├── constants/srsRules.js                # Role, kategori, batas karakter 100/1.000, min password 6
 │   │   ├── entities/                            # UserEntity, CourseEntity, BroadcastEntity
 │   │   ├── errors/AppError.js                   # Error standar berstatus HTTP
 │   │   └── validators/srsValidators.js          # Validasi email, role, payload broadcast, pagination maks 20
-│   ├── application/                             # Use Cases per modul SRS
-│   │   └── usecases/
-│   │       ├── auth/                            # LoginUseCase, GetCurrentProfileUseCase, UpdateFcmTokenUseCase
-│   │       ├── users/ManageUsersUseCase.js      # REQ-ADM-1..5
-│   │       ├── courses/GetCoursesByRoleUseCase.js # REQ-DSN-1 & REQ-MHS-1
-│   │       └── broadcasts/ManageBroadcastsUseCase.js # REQ-DSN-1..5 & REQ-MHS-1..5
-│   ├── infrastructure/                          # Adapter PostgreSQL, Notifikasi & Keamanan
-│   │   ├── notifications/ConsoleNotificationService.js # Abstraksi push notification FCM (REQ-DSN-4)
-│   │   ├── repositories/                        # PgUserRepository, PgCourseRepository, PgBroadcastRepository
-│   │   └── security/                            # PasswordHasher (bcrypt) & JwtTokenService
-│   ├── interfaces/http/                         # Lapisan Transport HTTP (Express)
-│   │   ├── controllers/                         # Health, Auth, User, Course, Broadcast Controllers
-│   │   ├── middleware/                          # authMiddleware (JWT/RBAC), notFoundHandler, errorHandler
-│   │   └── routes/                              # Route factory per modul
+│   ├── models/                                  # Model ORM Sequelize (5 tabel 3NF & relasi/associations)
+│   │   ├── index.js                             # Registrasi model & asosiasi hasMany/belongsTo
+│   │   ├── UserModel.js                         # Model tabel users
+│   │   ├── MataKuliahModel.js                   # Model tabel mata_kuliah
+│   │   ├── KrsModel.js                          # Model tabel krs
+│   │   ├── InfoPengumumanModel.js               # Model tabel info_pengumuman
+│   │   └── DetailBroadcastModel.js              # Model tabel detail_broadcast
+│   ├── repositories/                            # Akses data berbasis Sequelize ORM
+│   │   ├── SequelizeUserRepository.js
+│   │   ├── SequelizeCourseRepository.js
+│   │   └── SequelizeBroadcastRepository.js
+│   ├── usecases/                                # Use Cases per modul SRS
+│   │   ├── auth/                                # LoginUseCase, GetCurrentProfileUseCase, UpdateFcmTokenUseCase
+│   │   ├── users/ManageUsersUseCase.js          # REQ-ADM-1..5
+│   │   ├── courses/GetCoursesByRoleUseCase.js   # REQ-DSN-1 & REQ-MHS-1
+│   │   └── broadcasts/ManageBroadcastsUseCase.js # REQ-DSN-1..5 & REQ-MHS-1..5
+│   ├── controllers/                             # HTTP Controllers (Health, Auth, User, Course, Broadcast)
+│   ├── middleware/                              # authMiddleware (JWT/RBAC), notFoundHandler, errorHandler
+│   ├── routes/                                  # Route Express per modul (health, auth, users, courses, broadcasts)
+│   ├── utils/                                   # PasswordHasher (bcrypt), JwtTokenService, ConsoleNotificationService
 │   ├── container.js                             # Composition Root (DI Wiring)
-│   └── server.js                                # Bootstrap Express server
+│   └── server.js                                # Bootstrap Express server + sequelize.authenticate()
 └── tests/
     ├── auth_and_detail.test.js                  # Unit test profil aktif, token FCM, & detail broadcast
     ├── controllers.test.js                      # Unit test HTTP Controllers
     ├── domain.test.js                           # Unit test Domain Entities & SRS Validators
     ├── middleware.test.js                       # Unit test JWT, RBAC, 404, ErrorHandler
     ├── notifications.test.js                    # Unit test dispatch notifikasi REQ-DSN-4
+    ├── sequelize_models.test.js                 # Unit test 5 model Sequelize, asosiasi & repositories
     └── usecases.test.js                         # Unit test Use Cases (node --test)
 ```
 
@@ -100,6 +107,7 @@ Berikut adalah linimasa pengembangan repositori Backend API ClassMU:
 - **Application Use Cases & Interfaces HTTP Layer** (`30d21df`, `c4c139c`, `b2380d1`, `0f628cd`, `e0d68b3`, `22af618`, `634c710`): Implementasi Use Cases terpisah (`LoginUseCase`, `ManageUsersUseCase`, `GetCoursesByRoleUseCase`, `ManageBroadcastsUseCase`), controller/route/middleware terpusat termasuk `HealthController` & `notFoundHandler` (404), serta Composition Root di `src/container.js` dan `src/server.js`.
 - **Unit Testing Menyeluruh & Kontrak Endpoint** (`3d2723f`, `6628602`, `0636ba1`, `6a39a47`, `051a17c`): Penambahan 5 suite unit test native Node (`npm test`, 9/9 lulus untuk Use Cases, Domain Entities/Validators, Notifikasi, Middleware, dan Controllers) serta dokumentasi `docs/API_ENDPOINTS.md`.
 
-📅 **Minggu 5 (14 Desember 2026)**
+📅 **Minggu 5 (14–15 Desember 2026)**
 - **Pembersihan Nilai Hardcoded & Riwayat Git** (`df43c0f`): Penghapusan seed SQL hardcoded (termasuk dari riwayat Git), penghapusan fallback `JWT_SECRET` hardcoded pada `JwtTokenService.js` (wajib dari `.env`), dan penghapusan default prodi hardcoded pada skema PostgreSQL serta konstanta domain.
-- **Endpoint Profil Aktif, Token FCM & Detail Broadcast + Status Baca** (`f092a63`, `67ca533`, `ade756e`, `9f55f28`, `f5d1d68`, `597ae4d`, `a74e345`, `5cb1d43`, `0bcd7b1`): Penambahan `GET /api/auth/me` (`GetCurrentProfileUseCase`), `PUT /api/auth/fcm-token` (`UpdateFcmTokenUseCase`), `LEFT JOIN detail_broadcast` (`is_read`/`read_at`), `GET /api/broadcasts/:id` berproteksi RBAC, unit test `auth_and_detail.test.js` (total **12/12 lulus**), serta pembaruan `docs/API_ENDPOINTS.md`.
+- **Endpoint Profil Aktif, Token FCM & Detail Broadcast + Status Baca** (`f092a63`, `67ca533`, `ade756e`, `9f55f28`, `f5d1d68`, `597ae4d`, `a74e345`, `5cb1d43`, `0bcd7b1`): Penambahan `GET /api/auth/me` (`GetCurrentProfileUseCase`), `PUT /api/auth/fcm-token` (`UpdateFcmTokenUseCase`), `LEFT JOIN detail_broadcast` (`is_read`/`read_at`), `GET /api/broadcasts/:id` berproteksi RBAC, unit test `auth_and_detail.test.js` (12/12 lulus), serta pembaruan `docs/API_ENDPOINTS.md`.
+- **Migrasi ORM Sequelize & Clean Architecture Sederhana** (`11d1fb8`): Penambahan dependensi `sequelize` & `pg-hstore`, definisi 5 model ORM Sequelize + asosiasi (`src/models/`), implementasi `SequelizeUserRepository`, `SequelizeCourseRepository`, dan `SequelizeBroadcastRepository`, penyederhanaan folder Clean Architecture (`config/`, `domain/`, `models/`, `repositories/`, `usecases/`, `controllers/`, `middleware/`, `routes/`, `utils/`), serta penambahan unit test Sequelize (`tests/sequelize_models.test.js`, total **14/14 unit test lulus**).
