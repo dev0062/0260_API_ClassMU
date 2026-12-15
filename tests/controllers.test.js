@@ -161,3 +161,71 @@ test('CRUDS Controllers: User, Course, Krs, Broadcast, Upload, & Health terhubun
   assert.equal(healthRes.body.status, 'ok');
   assert.equal(healthRes.body.database, 'connected');
 });
+
+test('SRS Active Semester: Mahasiswa otomatis mendapat MK & broadcast semester berjalan terbaru', async () => {
+  const mixedKrsRows = [
+    {
+      mkid: 10,
+      semester: '2024/2025 Ganjil',
+      mataKuliah: { mkid: 10, kodemk: 'TI101', namamk: 'Algoritma', kelas: 'A', userid: 2 },
+    },
+    {
+      mkid: 20,
+      semester: '2025/2026 Genap',
+      mataKuliah: { mkid: 20, kodemk: 'TI401', namamk: 'Basdat', kelas: 'A', userid: 2 },
+    },
+    {
+      mkid: 30,
+      semester: '2026/2027 Ganjil',
+      mataKuliah: { mkid: 30, kodemk: 'TI501', namamk: 'PAM', kelas: 'A', userid: 2 },
+    },
+  ];
+
+  const courseCtrl = new CourseController({
+    models: {
+      User: {},
+      Dosen: {},
+      MataKuliah: {},
+      Krs: { async findAll() { return mixedKrsRows; } },
+    },
+  });
+  const courseRes = createMockRes();
+  await courseCtrl.list({ user: { id_user: '3', role: 'MAHASISWA' }, query: {} }, courseRes, () => {});
+  assert.equal(courseRes.body.length, 1);
+  assert.equal(courseRes.body[0].id_mk, '30');
+  assert.equal(courseRes.body[0].semester, '2026/2027 Ganjil');
+
+  let capturedWhere = null;
+  const bcCtrl = new BroadcastController({
+    models: {
+      Krs: { async findAll() { return mixedKrsRows.map(({ mkid, semester }) => ({ mkid, semester })); } },
+      InfoBroadcast: {
+        async findAll({ where }) {
+          capturedWhere = where;
+          return [
+            {
+              broadcastid: 77,
+              mkid: 30,
+              judul: 'Info PAM',
+              isi_pesan: 'Jadwal tetap',
+              kategori: 'JADWAL',
+              created_at: new Date(),
+              mataKuliah: { mkid: 30, kodemk: 'TI501', namamk: 'PAM', kelas: 'A' },
+              dosen: { dosenid: 2, userid: 2, namadosen: 'Dosen PAM' },
+              details: [],
+            },
+          ];
+        },
+      },
+      DetailBroadcast: {},
+      Dosen: {},
+      MataKuliah: {},
+    },
+  });
+  const bcRes = createMockRes();
+  await bcCtrl.list({ user: { id_user: '3', role: 'MAHASISWA' }, query: {} }, bcRes, () => {});
+  assert.equal(bcRes.statusCode, 200);
+  assert.equal(bcRes.body.length, 1);
+  const inSym = Object.getOwnPropertySymbols(capturedWhere.mkid)[0];
+  assert.deepEqual(capturedWhere.mkid[inSym], [30]);
+});

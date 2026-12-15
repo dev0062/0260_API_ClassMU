@@ -1,6 +1,11 @@
 const { Op } = require('sequelize');
 const AppError = require('../utils/AppError');
-const { USER_ROLES, ALLOWED_CATEGORIES, ALLOWED_REACTIONS } = require('../utils/srsRules');
+const {
+  USER_ROLES,
+  ALLOWED_CATEGORIES,
+  ALLOWED_REACTIONS,
+  resolveActiveSemesterKrsRows,
+} = require('../utils/srsRules');
 const { assertValidBroadcastPayload, normalizePagination } = require('../utils/srsValidators');
 const { toBroadcastDto } = require('../utils/dtoMapper');
 
@@ -80,12 +85,16 @@ class BroadcastController {
     };
   }
 
-  async _findBroadcastForMahasiswa(broadcastId, mahasiswaUserId) {
+  async _findBroadcastForMahasiswa(broadcastId, mahasiswaUserId, requestedSemester = null) {
     const krsRows = await this.models.Krs.findAll({
       where: { userid: mahasiswaUserId },
-      attributes: ['mkid'],
+      attributes: ['mkid', 'semester'],
     });
-    const enrolledMkIds = krsRows.map((entry) => entry.mkid);
+    const activeRows = resolveActiveSemesterKrsRows(
+      krsRows,
+      requestedSemester || process.env.ACTIVE_SEMESTER
+    );
+    const enrolledMkIds = activeRows.map((entry) => entry.mkid);
     if (enrolledMkIds.length === 0) return null;
 
     return this.models.InfoBroadcast.findOne({
@@ -122,9 +131,13 @@ class BroadcastController {
       if (actor.role === USER_ROLES.MAHASISWA) {
         const krsRows = await this.models.Krs.findAll({
           where: { userid: actor.id_user },
-          attributes: ['mkid'],
+          attributes: ['mkid', 'semester'],
         });
-        const enrolledMkIds = krsRows.map((entry) => entry.mkid);
+        const activeRows = resolveActiveSemesterKrsRows(
+          krsRows,
+          req.query?.semester || process.env.ACTIVE_SEMESTER
+        );
+        const enrolledMkIds = activeRows.map((entry) => entry.mkid);
         if (enrolledMkIds.length === 0) return res.json([]);
         if (id_mk && !enrolledMkIds.includes(Number(id_mk))) return res.json([]);
 
@@ -167,7 +180,11 @@ class BroadcastController {
         return res.json(toBroadcastDto(row, actor.id_user));
       }
 
-      const row = await this._findBroadcastForMahasiswa(broadcastId, actor.id_user);
+      const row = await this._findBroadcastForMahasiswa(
+        broadcastId,
+        actor.id_user,
+        req.query?.semester
+      );
       if (!row) throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
       return res.json(toBroadcastDto(row, actor.id_user));
     } catch (err) {

@@ -1,6 +1,6 @@
 const { Op } = require('sequelize');
 const AppError = require('../utils/AppError');
-const { USER_ROLES } = require('../utils/srsRules');
+const { USER_ROLES, resolveActiveSemesterKrsRows } = require('../utils/srsRules');
 const { toCourseDto } = require('../utils/dtoMapper');
 
 /**
@@ -95,7 +95,11 @@ class CourseController {
           ],
           order: [[{ model: MataKuliah, as: 'mataKuliah' }, 'kodemk', 'ASC']],
         });
-        return res.json(krsRows.map((entry) => toCourseDto(entry.mataKuliah, entry.semester)));
+        const activeKrsRows = resolveActiveSemesterKrsRows(
+          krsRows,
+          req.query?.semester || process.env.ACTIVE_SEMESTER
+        );
+        return res.json(activeKrsRows.map((entry) => toCourseDto(entry.mataKuliah, entry.semester)));
       }
 
       throw new AppError(403, 'Role tidak memiliki akses mata kuliah.');
