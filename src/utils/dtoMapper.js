@@ -42,7 +42,7 @@ function toUserDto(userRow) {
     email: profile.email || '',
     role,
     prodi: '',
-    is_active: true,
+    is_active: plain.is_active === undefined ? true : Boolean(plain.is_active),
     created_at: '',
     updated_at: '',
   };
@@ -73,13 +73,45 @@ function toCourseDto(courseRow, semester = '') {
 }
 
 /**
- * Memetakan baris `infobroadcast` (+ relasi `dosen` & `mataKuliah`) ke JSON BroadcastDto.
+ * Memetakan baris `krs` (+ relasi `mataKuliah` & `mahasiswaUser`) ke JSON KrsDto.
  */
-function toBroadcastDto(broadcastRow) {
+function toKrsDto(krsRow) {
+  const plain = typeof krsRow.get === 'function' ? krsRow.get({ plain: true }) : krsRow;
+  const mk = plain.mataKuliah || {};
+  const mhs = plain.mahasiswaUser?.mahasiswaProfile || {};
+  return {
+    id_krs: String(plain.krsid),
+    id_mahasiswa: String(plain.userid),
+    nim: mhs.nim || plain.mahasiswaUser?.username || '',
+    nama_mahasiswa: mhs.namamhs || '',
+    id_mk: String(plain.mkid),
+    kode_mk: mk.kodemk || '',
+    nama_mk: mk.namamk || '',
+    kelas: mk.kelas || '',
+    semester: plain.semester || '',
+  };
+}
+
+/**
+ * Memetakan baris `infobroadcast` (+ relasi `dosen`, `mataKuliah`, `details`) ke JSON BroadcastDto.
+ */
+function toBroadcastDto(broadcastRow, currentUserId = null) {
   const plain = typeof broadcastRow.get === 'function' ? broadcastRow.get({ plain: true }) : broadcastRow;
   const dosenUserId = plain.dosen?.userid ?? plain.id_dosen ?? '';
   const namaDosen = plain.dosen?.namadosen || plain.nama_dosen || '';
   const mk = plain.mataKuliah || {};
+  const details = Array.isArray(plain.details) ? plain.details : [];
+
+  const reactionsByUser = {};
+  let myDetail = null;
+  for (const item of details) {
+    if (item.reaction) {
+      reactionsByUser[String(item.userid)] = item.reaction;
+    }
+    if (currentUserId && String(item.userid) === String(currentUserId)) {
+      myDetail = item;
+    }
+  }
 
   return {
     id_pengumuman: String(plain.broadcastid),
@@ -94,6 +126,11 @@ function toBroadcastDto(broadcastRow) {
     kategori: plain.kategori,
     created_at: plain.created_at,
     updated_at: plain.updated_at || null,
+    attachment_uri: plain.attachment_uri || null,
+    attachment_name: plain.attachment_name || null,
+    is_read: myDetail ? Boolean(myDetail.is_read) : false,
+    read_at: myDetail?.read_at || null,
+    reactions_by_user: reactionsByUser,
   };
 }
 
@@ -102,5 +139,6 @@ module.exports = {
   toDbStatus,
   toUserDto,
   toCourseDto,
+  toKrsDto,
   toBroadcastDto,
 };

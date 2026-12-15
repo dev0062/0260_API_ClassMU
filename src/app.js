@@ -15,7 +15,9 @@ const HealthController = require('./controllers/HealthController');
 const AuthController = require('./controllers/AuthController');
 const UserController = require('./controllers/UserController');
 const CourseController = require('./controllers/CourseController');
+const KrsController = require('./controllers/KrsController');
 const BroadcastController = require('./controllers/BroadcastController');
+const UploadController = require('./controllers/UploadController');
 const createApiRouter = require('./routes');
 
 /**
@@ -37,7 +39,9 @@ function createApp({ sequelize } = {}) {
     authController: new AuthController({ models, passwordHasher, tokenService }),
     userController: new UserController({ models, passwordHasher }),
     courseController: new CourseController({ models }),
+    krsController: new KrsController({ models }),
     broadcastController: new BroadcastController({ models, notificationService }),
+    uploadController: new UploadController(),
   };
 
   app.use(cors());

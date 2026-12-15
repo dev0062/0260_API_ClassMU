@@ -1,7 +1,7 @@
 const { DataTypes } = require('sequelize');
 
 /**
- * Model ORM Sequelize untuk tabel `infobroadcast` (PostgreSQL).
+ * Model ORM Sequelize untuk tabel `infobroadcast` (PostgreSQL, mendukung lampiran gambar opsional SRS v0.2).
  */
 function defineInfoBroadcastModel(sequelize) {
   return sequelize.define(
@@ -34,6 +34,14 @@ function defineInfoBroadcastModel(sequelize) {
         validate: {
           isIn: [['JADWAL', 'TUGAS', 'RUANGAN', 'UMUM']],
         },
+      },
+      attachment_uri: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+      },
+      attachment_name: {
+        type: DataTypes.STRING(255),
+        allowNull: true,
       },
       created_at: {
         type: DataTypes.DATE,

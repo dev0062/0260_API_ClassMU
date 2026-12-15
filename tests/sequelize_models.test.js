@@ -20,6 +20,7 @@ test('Sequelize ORM Models: inisialisasi 7 tabel PostgreSQL & asosiasi relasiona
   assert.equal(models.MataKuliah.getTableName(), 'matakuliah');
   assert.equal(models.Krs.getTableName(), 'krs');
   assert.equal(models.InfoBroadcast.getTableName(), 'infobroadcast');
+  assert.equal(models.DetailBroadcast.getTableName(), 'detail_broadcast');
 
   assert.ok(models.User.associations.adminProfile);
   assert.ok(models.User.associations.dosenProfile);

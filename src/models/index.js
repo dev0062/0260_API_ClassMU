@@ -6,10 +6,11 @@ const defineMahasiswaModel = require('./MahasiswaModel');
 const defineMataKuliahModel = require('./MataKuliahModel');
 const defineKrsModel = require('./KrsModel');
 const defineInfoBroadcastModel = require('./InfoBroadcastModel');
+const defineDetailBroadcastModel = require('./DetailBroadcastModel');
 
 /**
- * Registrasi 7 Model ORM Sequelize sesuai tabel PostgreSQL:
- * users, admin, dosen, mahasiswa, matakuliah, krs, infobroadcast.
+ * Registrasi 8 Model ORM Sequelize sesuai tabel PostgreSQL + SRS v0.2:
+ * users, admin, dosen, mahasiswa, matakuliah, krs, infobroadcast, detail_broadcast.
  */
 function initModels(sequelize = getSequelizeInstance()) {
   const User = defineUserModel(sequelize);
@@ -19,6 +20,7 @@ function initModels(sequelize = getSequelizeInstance()) {
   const MataKuliah = defineMataKuliahModel(sequelize);
   const Krs = defineKrsModel(sequelize);
   const InfoBroadcast = defineInfoBroadcastModel(sequelize);
+  const DetailBroadcast = defineDetailBroadcastModel(sequelize);
 
   // Relasi 1:1 User -> Profil Role (Admin / Dosen / Mahasiswa)
   User.hasOne(Admin, { foreignKey: 'userid', as: 'adminProfile' });
@@ -46,6 +48,12 @@ function initModels(sequelize = getSequelizeInstance()) {
   MataKuliah.hasMany(InfoBroadcast, { foreignKey: 'mkid', as: 'pengumumanList' });
   InfoBroadcast.belongsTo(MataKuliah, { foreignKey: 'mkid', as: 'mataKuliah' });
 
+  // Relasi InfoBroadcast & User (Mahasiswa) -> DetailBroadcast (status baca & reaksi emoji)
+  InfoBroadcast.hasMany(DetailBroadcast, { foreignKey: 'broadcastid', as: 'details' });
+  DetailBroadcast.belongsTo(InfoBroadcast, { foreignKey: 'broadcastid', as: 'broadcast' });
+  User.hasMany(DetailBroadcast, { foreignKey: 'userid', as: 'readDetails' });
+  DetailBroadcast.belongsTo(User, { foreignKey: 'userid', as: 'user' });
+
   return {
     sequelize,
     User,
@@ -55,6 +63,7 @@ function initModels(sequelize = getSequelizeInstance()) {
     MataKuliah,
     Krs,
     InfoBroadcast,
+    DetailBroadcast,
   };
 }
 

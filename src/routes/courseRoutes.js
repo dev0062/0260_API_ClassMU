@@ -5,13 +5,12 @@ const { requireRole } = require('../middleware/authMiddleware');
 function createCourseRouter({ courseController, authenticateToken }) {
   const router = express.Router();
 
-  // GET /api/courses (REQ-DSN-1 untuk Dosen, REQ-MHS-1 untuk Mahasiswa)
-  router.get(
-    '/',
-    authenticateToken,
-    requireRole(USER_ROLES.DOSEN, USER_ROLES.MAHASISWA),
-    courseController.list
-  );
+  // CRUDS Mata Kuliah: Read & Search untuk semua role; Create/Update/Delete untuk ADMIN
+  router.get('/', authenticateToken, courseController.list);
+  router.get('/:id', authenticateToken, courseController.detail);
+  router.post('/', authenticateToken, requireRole(USER_ROLES.ADMIN), courseController.create);
+  router.put('/:id', authenticateToken, requireRole(USER_ROLES.ADMIN), courseController.update);
+  router.delete('/:id', authenticateToken, requireRole(USER_ROLES.ADMIN), courseController.remove);
 
   return router;
 }

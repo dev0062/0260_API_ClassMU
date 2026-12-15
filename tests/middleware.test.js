@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const multer = require('multer');
 
 const { createAuthenticateToken, requireRole } = require('../src/middleware/authMiddleware');
 const notFoundHandler = require('../src/middleware/notFoundHandler');
@@ -64,4 +65,9 @@ test('NotFoundHandler & ErrorHandler: mengembalikan status JSON untuk AppError, 
   const resTrunc = makeMockRes();
   errorHandler({ original: { code: '22001', message: 'value too long for type character varying(50)' } }, {}, resTrunc, () => {});
   assert.equal(resTrunc.statusCode, 400);
+
+  const resMulter = makeMockRes();
+  errorHandler(new multer.MulterError('LIMIT_FILE_SIZE'), {}, resMulter, () => {});
+  assert.equal(resMulter.statusCode, 400);
+  assert.match(resMulter.body.message, /2 MB/);
 });

@@ -28,6 +28,11 @@ function defineUserModel(sequelize) {
           isIn: [['admin', 'dosen', 'mhs']],
         },
       },
+      is_active: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: true,
+      },
     },
     {
       tableName: 'users',

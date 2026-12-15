@@ -1,4 +1,5 @@
 const { createApp } = require('./app');
+const { ensureSrsExtensions } = require('./config/ensureSchema');
 
 async function startServer() {
   const app = createApp();
@@ -6,6 +7,7 @@ async function startServer() {
 
   try {
     await app.locals.sequelize.authenticate();
+    await ensureSrsExtensions(app.locals.sequelize);
     console.log('Koneksi PostgreSQL melalui Sequelize ORM berhasil.');
   } catch (err) {
     console.error('Gagal menghubungkan Sequelize ke PostgreSQL:', err.message);
