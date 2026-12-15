@@ -13,8 +13,6 @@ Backend ini melayani pertukaran data berformat JSON dengan autentikasi **JWT (`A
 
 ```text
 0260_API_ClassMU/
-├── database/
-│   └── schema_postgresql.sql                    # Skema relasional PostgreSQL 3NF (5 tabel)
 ├── docs/
 │   └── API_ENDPOINTS.md                         # Spesifikasi kontrak endpoint & query parameters
 ├── src/
@@ -59,10 +57,7 @@ Backend ini melayani pertukaran data berformat JSON dengan autentikasi **JWT (`A
 
 ## 3. Cara Menjalankan Lokal
 
-1. Buat database PostgreSQL bernama `classmu_db` lalu jalankan skema:
-   ```bash
-   psql -U postgres -d classmu_db -f database/schema_postgresql.sql
-   ```
+1. Pastikan database PostgreSQL sudah dibuat dan siap dihubungkan lewat `DATABASE_URL`.
 2. Salin `.env.example` menjadi `.env` dan sesuaikan `DATABASE_URL` serta `JWT_SECRET`.
 3. Install dependensi, jalankan unit test, dan mulai server:
    ```bash
