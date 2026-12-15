@@ -82,10 +82,14 @@ test('UserController, CourseController, BroadcastController, & HealthController 
 
   const bcCtrl = new BroadcastController({
     models: {
-      InfoBroadcast: { async findByPk() { return { broadcastid: 5 }; } },
+      InfoBroadcast: {
+        async findOne({ where }) {
+          return where.mkid ? { broadcastid: 5 } : null;
+        },
+      },
       Dosen: {},
       MataKuliah: {},
-      Krs: {},
+      Krs: { async findAll() { return [{ mkid: 3 }]; } },
     },
   });
   const readRes = createMockRes();

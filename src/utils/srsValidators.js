@@ -1,5 +1,6 @@
 const AppError = require('./AppError');
 const {
+  USER_ROLES,
   ALLOWED_ROLES,
   ALLOWED_CATEGORIES,
   MAX_BROADCAST_TITLE_LENGTH,
@@ -9,14 +10,11 @@ const {
 
 const DEFAULT_PAGE_LIMIT = 20;
 const MAX_PAGE_LIMIT = 20;
+const SQL_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 
 function isValidEmail(email) {
   if (!email || typeof email !== 'string') return false;
-  const trimmed = email.trim();
-  const atIndex = trimmed.indexOf('@');
-  if (atIndex <= 0) return false;
-  const domain = trimmed.slice(atIndex + 1);
-  return domain.includes('.') && !domain.startsWith('.') && !domain.endsWith('.');
+  return SQL_EMAIL_REGEX.test(email.trim());
 }
 
 function assertValidRole(role) {
@@ -29,6 +27,43 @@ function assertValidPassword(password, label = 'Kata sandi') {
   if (!password || String(password).trim().length < MIN_PASSWORD_LENGTH) {
     throw new AppError(400, `${label} minimal ${MIN_PASSWORD_LENGTH} karakter.`);
   }
+}
+
+/**
+ * Validasi panjang kolom sesuai definisi tabel PostgreSQL:
+ * - users.username: maks 50
+ * - admin: namaadmin maks 100, email maks 100
+ * - dosen: nidn maks 20, namadosen maks 50, email maks 50
+ * - mahasiswa: nim maks 20, namamhs maks 50, email maks 50
+ */
+function assertUserFieldConstraints(role, { nomor_induk, nama_lengkap, email }) {
+  const idStr = String(nomor_induk || '').trim();
+  const nameStr = String(nama_lengkap || '').trim();
+  const emailStr = String(email || '').trim().toLowerCase();
+
+  if (!idStr || !nameStr || !emailStr) {
+    throw new AppError(400, 'Nomor induk, nama lengkap, dan email wajib diisi.');
+  }
+  if (!isValidEmail(emailStr)) {
+    throw new AppError(400, 'Format email tidak valid.');
+  }
+
+  if (role === USER_ROLES.ADMIN) {
+    if (idStr.length > 50) throw new AppError(400, 'Username Admin maksimal 50 karakter.');
+    if (nameStr.length > 100) throw new AppError(400, 'Nama Admin maksimal 100 karakter.');
+    if (emailStr.length > 100) throw new AppError(400, 'Email Admin maksimal 100 karakter.');
+  } else {
+    const idLabel = role === USER_ROLES.DOSEN ? 'NIDN' : 'NIM';
+    if (idStr.length > 20) throw new AppError(400, `${idLabel} maksimal 20 karakter.`);
+    if (nameStr.length > 50) throw new AppError(400, 'Nama lengkap maksimal 50 karakter.');
+    if (emailStr.length > 50) throw new AppError(400, 'Email maksimal 50 karakter.');
+  }
+
+  return {
+    nomorInduk: idStr,
+    namaLengkap: nameStr,
+    email: emailStr,
+  };
 }
 
 function assertValidBroadcastPayload({ judul, isi_pesan, kategori = 'UMUM' }) {
@@ -68,6 +103,7 @@ module.exports = {
   isValidEmail,
   assertValidRole,
   assertValidPassword,
+  assertUserFieldConstraints,
   assertValidBroadcastPayload,
   normalizePagination,
 };

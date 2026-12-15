@@ -5,6 +5,7 @@ const { toApiRole, toDbStatus, toUserDto, toCourseDto, toBroadcastDto } = requir
 const {
   isValidEmail,
   assertValidRole,
+  assertUserFieldConstraints,
   assertValidBroadcastPayload,
   normalizePagination,
 } = require('../src/utils/srsValidators');
@@ -54,12 +55,37 @@ test('DTO Mapper: konversi status 7 tabel PostgreSQL <-> JSON DTO Android', () =
   assert.equal(bc.updated_at, null);
 });
 
-test('SRS Validators: validasi email, role, payload broadcast, dan pagination maks 20', () => {
+test('SRS Validators: validasi email, role, panjang kolom SQL 7 tabel, payload broadcast, dan pagination maks 20', () => {
   assert.equal(isValidEmail('zain@student.umy.ac.id'), true);
   assert.equal(isValidEmail('bukan-email'), false);
   assert.equal(isValidEmail('user@localhost'), false);
+  assert.equal(isValidEmail('user@umy.c'), false);
 
   assert.throws(() => assertValidRole('SUPERADMIN'), (err) => err.statusCode === 400);
+  assert.throws(
+    () =>
+      assertUserFieldConstraints('MAHASISWA', {
+        nomor_induk: '1'.repeat(21),
+        nama_lengkap: 'Mahasiswa',
+        email: 'mhs@umy.ac.id',
+      }),
+    (err) => err.statusCode === 400
+  );
+  assert.throws(
+    () =>
+      assertUserFieldConstraints('DOSEN', {
+        nomor_induk: '0415088702',
+        nama_lengkap: 'D'.repeat(51),
+        email: 'dosen@umy.ac.id',
+      }),
+    (err) => err.statusCode === 400
+  );
+  const okAdmin = assertUserFieldConstraints('ADMIN', {
+    nomor_induk: 'adm01',
+    nama_lengkap: 'Admin Kampus',
+    email: 'Admin@UMY.ac.id',
+  });
+  assert.equal(okAdmin.email, 'admin@umy.ac.id');
   assert.throws(
     () => assertValidBroadcastPayload({ judul: 'A'.repeat(101), isi_pesan: 'OK', kategori: 'JADWAL' }),
     (err) => err.statusCode === 400

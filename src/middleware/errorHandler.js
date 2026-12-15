@@ -15,7 +15,7 @@ function errorHandler(err, _req, res, _next) {
   if (err?.name === 'SequelizeForeignKeyConstraintError' || pgCode === '23503') {
     return res.status(400).json({ message: 'Data tidak dapat diubah/dihapus karena masih berelasi di database.' });
   }
-  if (pgCode === 'P0001' || pgCode === '23514') {
+  if (pgCode === 'P0001' || pgCode === '23514' || pgCode === '22001') {
     return res.status(400).json({ message: err?.original?.message || err.message });
   }
 

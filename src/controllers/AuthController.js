@@ -98,6 +98,9 @@ class AuthController {
       if (!cleanToken) {
         throw new AppError(400, 'Token FCM wajib diisi.');
       }
+      if (cleanToken.length > 255) {
+        throw new AppError(400, 'Token FCM maksimal 255 karakter.');
+      }
 
       const userRow = await this.models.User.findByPk(req.user.id_user);
       if (!userRow) {

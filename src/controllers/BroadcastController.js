@@ -165,7 +165,6 @@ class BroadcastController {
         judul: validated.judul,
         isi_pesan: validated.isi_pesan,
         kategori: validated.kategori,
-        created_at: new Date(),
         updated_at: null,
       });
 
@@ -212,12 +211,16 @@ class BroadcastController {
         }
       }
 
+      const timestampValue = this.models.sequelize?.literal
+        ? this.models.sequelize.literal('CURRENT_TIMESTAMP')
+        : new Date();
+
       await existing.update({
         ...(id_mk ? { mkid: id_mk } : {}),
         kategori: validated.kategori,
         judul: validated.judul,
         isi_pesan: validated.isi_pesan,
-        updated_at: new Date(),
+        updated_at: timestampValue,
       });
 
       const refreshed = await this.models.InfoBroadcast.findByPk(existing.broadcastid, {
@@ -255,9 +258,20 @@ class BroadcastController {
       if (req.user.role !== USER_ROLES.MAHASISWA) {
         throw new AppError(403, 'Hanya Mahasiswa yang dapat mencatat status baca pengumuman.');
       }
-      const exists = await this.models.InfoBroadcast.findByPk(req.params.id, {
-        attributes: ['broadcastid'],
+      const krsRows = await this.models.Krs.findAll({
+        where: { userid: req.user.id_user },
+        attributes: ['mkid'],
       });
+      const enrolledMkIds = krsRows.map((entry) => entry.mkid);
+      const exists = enrolledMkIds.length > 0
+        ? await this.models.InfoBroadcast.findOne({
+            where: {
+              broadcastid: req.params.id,
+              mkid: { [Op.in]: enrolledMkIds },
+            },
+            attributes: ['broadcastid'],
+          })
+        : null;
       if (!exists) {
         throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
       }

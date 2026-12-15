@@ -1,5 +1,6 @@
+const { Op } = require('sequelize');
 const AppError = require('../utils/AppError');
-const { isValidEmail, assertValidRole, assertValidPassword } = require('../utils/srsValidators');
+const { assertValidRole, assertValidPassword, assertUserFieldConstraints } = require('../utils/srsValidators');
 const { toDbStatus, toUserDto } = require('../utils/dtoMapper');
 
 const PROFILE_INCLUDES = [
@@ -75,21 +76,35 @@ class UserController {
     }
   }
 
+  async _assertEmailAvailableAcrossTables(cleanEmail, excludeUserId = null) {
+    const { Admin, Dosen, Mahasiswa } = this.models;
+    if (!Admin || !Dosen || !Mahasiswa) return;
+    const where = {
+      email: { [Op.iLike]: cleanEmail },
+      ...(excludeUserId ? { userid: { [Op.ne]: excludeUserId } } : {}),
+    };
+    const [a, d, m] = await Promise.all([
+      Admin.findOne({ where, attributes: ['userid'] }),
+      Dosen.findOne({ where, attributes: ['userid'] }),
+      Mahasiswa.findOne({ where, attributes: ['userid'] }),
+    ]);
+    if (a || d || m) {
+      throw new AppError(409, 'Email sudah terdaftar.');
+    }
+  }
+
   async create(req, res, next) {
     try {
       const { nomor_induk, nama_lengkap, email, password, role } = req.body || {};
       if (!nomor_induk || !nama_lengkap || !email || !password || !role) {
         throw new AppError(400, 'Seluruh kolom wajib harus diisi.');
       }
-      if (!isValidEmail(email)) {
-        throw new AppError(400, 'Format email tidak valid.');
-      }
       assertValidRole(role);
+      const { nomorInduk: cleanNomorInduk, namaLengkap: cleanNama, email: cleanEmail } =
+        assertUserFieldConstraints(role, { nomor_induk, nama_lengkap, email });
       assertValidPassword(password, 'Kata sandi');
+      await this._assertEmailAvailableAcrossTables(cleanEmail);
 
-      const cleanNomorInduk = String(nomor_induk).trim();
-      const cleanNama = String(nama_lengkap).trim();
-      const cleanEmail = String(email).trim().toLowerCase();
       const dbStatus = toDbStatus(role);
       const hashedPass = await this.passwordHasher.hash(String(password));
 
@@ -127,10 +142,9 @@ class UserController {
       if (!nomor_induk || !nama_lengkap || !email || !role) {
         throw new AppError(400, 'Nomor induk, nama lengkap, email, dan role wajib diisi.');
       }
-      if (!isValidEmail(email)) {
-        throw new AppError(400, 'Format email tidak valid.');
-      }
       assertValidRole(role);
+      const { nomorInduk: cleanNomorInduk, namaLengkap: cleanNama, email: cleanEmail } =
+        assertUserFieldConstraints(role, { nomor_induk, nama_lengkap, email });
 
       if (actorId && String(actorId) === String(id) && is_active === false) {
         throw new AppError(400, 'Admin tidak dapat menonaktifkan akunnya sendiri yang sedang aktif.');
@@ -141,9 +155,7 @@ class UserController {
         throw new AppError(404, 'Pengguna tidak ditemukan.');
       }
 
-      const cleanNomorInduk = String(nomor_induk).trim();
-      const cleanNama = String(nama_lengkap).trim();
-      const cleanEmail = String(email).trim().toLowerCase();
+      await this._assertEmailAvailableAcrossTables(cleanEmail, existing.userid);
       const targetStatus = toDbStatus(role);
 
       await this.models.sequelize.transaction(async (transaction) => {

@@ -60,4 +60,8 @@ test('NotFoundHandler & ErrorHandler: mengembalikan status JSON untuk AppError, 
   errorHandler({ original: { code: 'P0001', message: 'Pelanggaran SRS' } }, {}, resTrigger, () => {});
   assert.equal(resTrigger.statusCode, 400);
   assert.equal(resTrigger.body.message, 'Pelanggaran SRS');
+
+  const resTrunc = makeMockRes();
+  errorHandler({ original: { code: '22001', message: 'value too long for type character varying(50)' } }, {}, resTrunc, () => {});
+  assert.equal(resTrunc.statusCode, 400);
 });
