@@ -9,50 +9,40 @@ Backend ini melayani pertukaran data berformat JSON dengan autentikasi **JWT (`A
 2. **Dosen**: Membuat, mengedit (dengan stempel `updated_at`), dan menghapus pesan broadcast pada mata kuliah yang diampu.
 3. **Mahasiswa**: Melihat daftar pengumuman sesuai mata kuliah KRS dan menandai status baca (`detail_broadcast`).
 
-## 2. Arsitektur Clean Architecture
+## 2. Arsitektur (`Express.js — Vercel`: `Routes -> Middleware -> Controller -> Model / ORM`)
 
 ```text
 0260_API_ClassMU/
+├── api/
+│   └── index.js                                 # Entrypoint Serverless Function Vercel
+├── vercel.json                                  # Konfigurasi routing Express.js di Vercel
 ├── docs/
 │   └── API_ENDPOINTS.md                         # Spesifikasi kontrak endpoint & query parameters
 ├── src/
 │   ├── config/
-│   │   └── database.js                          # Koneksi PostgreSQL via Sequelize ORM
-│   ├── domain/                                  # Aturan bisnis & entitas murni SRS
-│   │   ├── constants/srsRules.js                # Role, kategori, batas karakter 100/1.000, min password 6
-│   │   ├── entities/                            # UserEntity, CourseEntity, BroadcastEntity
-│   │   ├── errors/AppError.js                   # Error standar berstatus HTTP
-│   │   └── validators/srsValidators.js          # Validasi email, role, payload broadcast, pagination maks 20
-│   ├── models/                                  # Model ORM Sequelize (5 tabel 3NF & relasi/associations)
-│   │   ├── index.js                             # Registrasi model & asosiasi hasMany/belongsTo
+│   │   └── database.js                          # Koneksi PostgreSQL via Sequelize ORM (lokal & SSL Vercel)
+│   ├── routes/                                  # 1. ROUTES (index, health, auth, users, courses, broadcasts)
+│   ├── middleware/                              # 2. MIDDLEWARE (authMiddleware JWT/RBAC, notFoundHandler, errorHandler)
+│   ├── controllers/                             # 3. CONTROLLER (Health, Auth, User, Course, Broadcast)
+│   ├── models/                                  # 4. MODEL / ORM (Sequelize untuk 7 tabel PostgreSQL)
+│   │   ├── index.js                             # Registrasi 7 model & asosiasi hasOne/hasMany/belongsTo
 │   │   ├── UserModel.js                         # Model tabel users
-│   │   ├── MataKuliahModel.js                   # Model tabel mata_kuliah
+│   │   ├── AdminModel.js                        # Model tabel admin
+│   │   ├── DosenModel.js                        # Model tabel dosen
+│   │   ├── MahasiswaModel.js                    # Model tabel mahasiswa
+│   │   ├── MataKuliahModel.js                   # Model tabel matakuliah
 │   │   ├── KrsModel.js                          # Model tabel krs
-│   │   ├── InfoPengumumanModel.js               # Model tabel info_pengumuman
-│   │   └── DetailBroadcastModel.js              # Model tabel detail_broadcast
-│   ├── repositories/                            # Akses data berbasis Sequelize ORM
-│   │   ├── SequelizeUserRepository.js
-│   │   ├── SequelizeCourseRepository.js
-│   │   └── SequelizeBroadcastRepository.js
-│   ├── usecases/                                # Use Cases per modul SRS
-│   │   ├── auth/                                # LoginUseCase, GetCurrentProfileUseCase, UpdateFcmTokenUseCase
-│   │   ├── users/ManageUsersUseCase.js          # REQ-ADM-1..5
-│   │   ├── courses/GetCoursesByRoleUseCase.js   # REQ-DSN-1 & REQ-MHS-1
-│   │   └── broadcasts/ManageBroadcastsUseCase.js # REQ-DSN-1..5 & REQ-MHS-1..5
-│   ├── controllers/                             # HTTP Controllers (Health, Auth, User, Course, Broadcast)
-│   ├── middleware/                              # authMiddleware (JWT/RBAC), notFoundHandler, errorHandler
-│   ├── routes/                                  # Route Express per modul (health, auth, users, courses, broadcasts)
-│   ├── utils/                                   # PasswordHasher (bcrypt), JwtTokenService, ConsoleNotificationService
-│   ├── container.js                             # Composition Root (DI Wiring)
-│   └── server.js                                # Bootstrap Express server + sequelize.authenticate()
+│   │   └── InfoBroadcastModel.js                # Model tabel infobroadcast
+│   ├── utils/                                   # AppError, srsRules, srsValidators, dtoMapper, PasswordHasher, JwtTokenService, ConsoleNotificationService
+│   ├── app.js                                   # Perakitan aplikasi Express.js
+│   └── server.js                                # Server lokal (sequelize.authenticate + app.listen)
 └── tests/
-    ├── auth_and_detail.test.js                  # Unit test profil aktif, token FCM, & detail broadcast
-    ├── controllers.test.js                      # Unit test HTTP Controllers
-    ├── domain.test.js                           # Unit test Domain Entities & SRS Validators
-    ├── middleware.test.js                       # Unit test JWT, RBAC, 404, ErrorHandler
+    ├── auth_and_detail.test.js                  # Unit test AuthController, BroadcastController.detail & DTO
+    ├── controllers.test.js                      # Unit test UserController, CourseController, BroadcastController, Health
+    ├── domain.test.js                           # Unit test DTO Mapper & SRS Validators
+    ├── middleware.test.js                       # Unit test JWT, RBAC, 404, ErrorHandler + trigger PG
     ├── notifications.test.js                    # Unit test dispatch notifikasi REQ-DSN-4
-    ├── sequelize_models.test.js                 # Unit test 5 model Sequelize, asosiasi & repositories
-    └── usecases.test.js                         # Unit test Use Cases (node --test)
+    └── sequelize_models.test.js                 # Unit test 7 model Sequelize & createApp Express.js
 ```
 
 ## 3. Cara Menjalankan Lokal
@@ -105,4 +95,5 @@ Berikut adalah linimasa pengembangan repositori Backend API ClassMU:
 📅 **Minggu 5 (14–15 Desember 2026)**
 - **Pembersihan Nilai Hardcoded & Riwayat Git** (`df43c0f`): Penghapusan seed SQL hardcoded (termasuk dari riwayat Git), penghapusan fallback `JWT_SECRET` hardcoded pada `JwtTokenService.js` (wajib dari `.env`), dan penghapusan default prodi hardcoded pada skema PostgreSQL serta konstanta domain.
 - **Endpoint Profil Aktif, Token FCM & Detail Broadcast + Status Baca** (`f092a63`, `67ca533`, `ade756e`, `9f55f28`, `f5d1d68`, `597ae4d`, `a74e345`, `5cb1d43`, `0bcd7b1`): Penambahan `GET /api/auth/me` (`GetCurrentProfileUseCase`), `PUT /api/auth/fcm-token` (`UpdateFcmTokenUseCase`), `LEFT JOIN detail_broadcast` (`is_read`/`read_at`), `GET /api/broadcasts/:id` berproteksi RBAC, unit test `auth_and_detail.test.js` (12/12 lulus), serta pembaruan `docs/API_ENDPOINTS.md`.
-- **Migrasi ORM Sequelize & Clean Architecture Sederhana** (`11d1fb8`): Penambahan dependensi `sequelize` & `pg-hstore`, definisi 5 model ORM Sequelize + asosiasi (`src/models/`), implementasi `SequelizeUserRepository`, `SequelizeCourseRepository`, dan `SequelizeBroadcastRepository`, penyederhanaan folder Clean Architecture (`config/`, `domain/`, `models/`, `repositories/`, `usecases/`, `controllers/`, `middleware/`, `routes/`, `utils/`), serta penambahan unit test Sequelize (`tests/sequelize_models.test.js`, total **14/14 unit test lulus**).
+- **Migrasi ORM Sequelize & Clean Architecture Sederhana** (`11d1fb8`, `249e0b9`): Penambahan dependensi `sequelize` & `pg-hstore`, penghapusan `database/schema_postgresql.sql` karena database dikelola langsung di PostgreSQL, dan penataan layer Express.
+- **Arsitektur Express.js — Vercel (`Routes -> Middleware -> Controller -> Model / ORM`)** (`72f9721`): Penyelarasan penuh arsitektur backend mengikuti alur `Routes -> Middleware -> Controller -> Model / ORM`, penambahan `api/index.js` & `vercel.json` untuk deployment Vercel, pemetaan 7 model ORM Sequelize (`users`, `admin`, `dosen`, `mahasiswa`, `matakuliah`, `krs`, `infobroadcast`) + `dtoMapper`, serta pembaruan unit test (**10/10 lulus**).
