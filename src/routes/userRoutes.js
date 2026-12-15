@@ -1,5 +1,5 @@
 const express = require('express');
-const { USER_ROLES } = require('../domain/constants/srsRules');
+const { USER_ROLES } = require('../utils/srsRules');
 const { requireRole } = require('../middleware/authMiddleware');
 
 function createUserRouter({ userController, authenticateToken }) {

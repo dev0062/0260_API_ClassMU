@@ -1,7 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const AuthController = require('../src/controllers/AuthController');
 const UserController = require('../src/controllers/UserController');
 const CourseController = require('../src/controllers/CourseController');
 const BroadcastController = require('../src/controllers/BroadcastController');
@@ -27,41 +26,66 @@ function createMockRes() {
   };
 }
 
-test('HTTP Controllers: Auth, User, Course, Broadcast, dan Health mendelegasikan request ke Use Cases', async () => {
-  const authCtrl = new AuthController({
-    loginUseCase: { async execute() { return { token: 'jwt-ok', user: { id_user: '1' } }; } },
-  });
-  const authRes = createMockRes();
-  await authCtrl.login({ body: { nomor_induk: 'ADM001', password: 'secret' } }, authRes, () => {});
-  assert.equal(authRes.body.token, 'jwt-ok');
-
-  let receivedQuery = null;
+test('UserController, CourseController, BroadcastController, & HealthController terhubung ke Models Sequelize', async () => {
   const userCtrl = new UserController({
-    manageUsersUseCase: {
-      async listUsers(q) { receivedQuery = q; return [{ id_user: '1' }]; },
-      async createUser() { return { id_user: '2' }; },
-      async deleteUser() {},
+    models: {
+      User: {
+        async findAll() {
+          return [
+            {
+              userid: 1,
+              username: '20240140260',
+              status: 'mhs',
+              mahasiswaProfile: { nim: '20240140260', namamhs: 'Zain', email: 'zain@student.umy.ac.id' },
+            },
+          ];
+        },
+      },
     },
+    passwordHasher: { async hash(p) { return `hash:${p}`; } },
   });
+
   const listRes = createMockRes();
   await userCtrl.list({ query: { search: 'zain', role: 'MAHASISWA' } }, listRes, () => {});
-  assert.deepEqual(receivedQuery, { search: 'zain', role: 'MAHASISWA' });
   assert.equal(listRes.body.length, 1);
+  assert.equal(listRes.body[0].role, 'MAHASISWA');
 
-  const createRes = createMockRes();
-  await userCtrl.create({ body: {} }, createRes, () => {});
-  assert.equal(createRes.statusCode, 201);
+  let selfDeleteErr = null;
+  await userCtrl.remove({ user: { id_user: '1' }, params: { id: '1' } }, createMockRes(), (e) => { selfDeleteErr = e; });
+  assert.equal(selfDeleteErr.statusCode, 400);
 
   const courseCtrl = new CourseController({
-    getCoursesByRoleUseCase: { async execute() { return [{ id_mk: '1' }]; } },
+    models: {
+      MataKuliah: {
+        async findAll() {
+          return [
+            {
+              mkid: 1,
+              kodemk: 'TI501',
+              namamk: 'PAM',
+              kelas: 'A',
+              userid: 2,
+              dosenUser: { dosenProfile: { namadosen: 'Dosen PAM' } },
+            },
+          ];
+        },
+      },
+      Krs: {},
+      User: {},
+      Dosen: {},
+    },
   });
   const courseRes = createMockRes();
-  await courseCtrl.list({ user: { id_user: '1', role: 'DOSEN' } }, courseRes, () => {});
+  await courseCtrl.list({ user: { id_user: '2', role: 'DOSEN' } }, courseRes, () => {});
   assert.equal(courseRes.body.length, 1);
+  assert.equal(courseRes.body[0].kode_mk, 'TI501');
 
   const bcCtrl = new BroadcastController({
-    manageBroadcastsUseCase: {
-      async markRead() {},
+    models: {
+      InfoBroadcast: { async findByPk() { return { broadcastid: 5 }; } },
+      Dosen: {},
+      MataKuliah: {},
+      Krs: {},
     },
   });
   const readRes = createMockRes();
@@ -69,9 +93,7 @@ test('HTTP Controllers: Auth, User, Course, Broadcast, dan Health mendelegasikan
   assert.equal(readRes.statusCode, 204);
   assert.equal(readRes.sent, true);
 
-  const healthCtrl = new HealthController({
-    sequelize: { async authenticate() {} },
-  });
+  const healthCtrl = new HealthController({ sequelize: { async authenticate() {} } });
   const healthRes = createMockRes();
   await healthCtrl.check({}, healthRes);
   assert.equal(healthRes.body.status, 'ok');

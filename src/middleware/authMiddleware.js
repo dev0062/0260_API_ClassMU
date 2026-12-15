@@ -1,7 +1,7 @@
-const AppError = require('../domain/errors/AppError');
+const AppError = require('../utils/AppError');
 
 /**
- * Factory middleware autentikasi JWT Bearer (SRS 4.4) & RBAC (SRS 2.5 & 5.3).
+ * Middleware autentikasi JWT Bearer (SRS 4.4) & pembatasan hak akses RBAC (SRS 2.5 & 5.3).
  */
 function createAuthenticateToken(tokenService) {
   return function authenticateToken(req, _res, next) {

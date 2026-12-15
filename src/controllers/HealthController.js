@@ -1,10 +1,9 @@
 /**
- * HTTP Controller Health Check (memantau status layanan API & koneksi Sequelize PostgreSQL).
+ * Controller Health Check (memantau status layanan Express.js & koneksi PostgreSQL Sequelize).
  */
 class HealthController {
-  constructor({ sequelize = null, pool = null } = {}) {
+  constructor({ sequelize = null } = {}) {
     this.sequelize = sequelize;
-    this.pool = pool;
     this.check = this.check.bind(this);
   }
 
@@ -13,8 +12,6 @@ class HealthController {
     try {
       if (this.sequelize && typeof this.sequelize.authenticate === 'function') {
         await this.sequelize.authenticate();
-      } else if (this.pool && typeof this.pool.query === 'function') {
-        await this.pool.query('SELECT 1');
       }
     } catch (_err) {
       dbStatus = 'disconnected';
@@ -22,7 +19,7 @@ class HealthController {
 
     return res.json({
       status: 'ok',
-      service: 'ClassMU API (PostgreSQL + Sequelize ORM - Clean Architecture)',
+      service: 'ClassMU API (Express.js - Vercel + Sequelize ORM)',
       database: dbStatus,
       timestamp: new Date().toISOString(),
     });

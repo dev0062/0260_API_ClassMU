@@ -1,19 +1,22 @@
 const { DataTypes } = require('sequelize');
 
-function defineInfoPengumumanModel(sequelize) {
+/**
+ * Model ORM Sequelize untuk tabel `infobroadcast` (PostgreSQL).
+ */
+function defineInfoBroadcastModel(sequelize) {
   return sequelize.define(
-    'InfoPengumuman',
+    'InfoBroadcast',
     {
-      id_pengumuman: {
+      broadcastid: {
         type: DataTypes.INTEGER,
         primaryKey: true,
         autoIncrement: true,
       },
-      id_mk: {
+      dosenid: {
         type: DataTypes.INTEGER,
         allowNull: false,
       },
-      id_dosen: {
+      mkid: {
         type: DataTypes.INTEGER,
         allowNull: false,
       },
@@ -26,9 +29,11 @@ function defineInfoPengumumanModel(sequelize) {
         allowNull: false,
       },
       kategori: {
-        type: DataTypes.ENUM('JADWAL', 'TUGAS', 'RUANGAN', 'UMUM'),
+        type: DataTypes.STRING(15),
         allowNull: false,
-        defaultValue: 'UMUM',
+        validate: {
+          isIn: [['JADWAL', 'TUGAS', 'RUANGAN', 'UMUM']],
+        },
       },
       created_at: {
         type: DataTypes.DATE,
@@ -41,10 +46,10 @@ function defineInfoPengumumanModel(sequelize) {
       },
     },
     {
-      tableName: 'info_pengumuman',
+      tableName: 'infobroadcast',
       timestamps: false,
     }
   );
 }
 
-module.exports = defineInfoPengumumanModel;
+module.exports = defineInfoBroadcastModel;

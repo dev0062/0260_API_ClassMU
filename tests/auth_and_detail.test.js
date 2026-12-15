@@ -1,72 +1,145 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const GetCurrentProfileUseCase = require('../src/usecases/auth/GetCurrentProfileUseCase');
-const UpdateFcmTokenUseCase = require('../src/usecases/auth/UpdateFcmTokenUseCase');
-const ManageBroadcastsUseCase = require('../src/usecases/broadcasts/ManageBroadcastsUseCase');
-const { toBroadcastEntity } = require('../src/domain/entities/BroadcastEntity');
+const AuthController = require('../src/controllers/AuthController');
+const BroadcastController = require('../src/controllers/BroadcastController');
+const { toBroadcastDto } = require('../src/utils/dtoMapper');
 
-test('REQ-AUTH-3 & REQ-AUTH-4: GetCurrentProfileUseCase memvalidasi akun aktif dan menolak akun nonaktif', async () => {
-  const repo = {
-    async findById(id) {
-      if (id === '1') return { id_user: '1', role: 'MAHASISWA', is_active: true };
-      if (id === '2') return { id_user: '2', role: 'MAHASISWA', is_active: false };
-      return null;
+function createMockRes() {
+  return {
+    statusCode: 200,
+    body: null,
+    sent: false,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    },
+    send() {
+      this.sent = true;
+      return this;
     },
   };
-  const useCase = new GetCurrentProfileUseCase({ userRepository: repo });
+}
 
-  const active = await useCase.execute({ id_user: '1' });
-  assert.equal(active.id_user, '1');
-
-  await assert.rejects(() => useCase.execute({ id_user: '2' }), (err) => err.statusCode === 403);
-  await assert.rejects(() => useCase.execute({ id_user: '99' }), (err) => err.statusCode === 404);
-});
-
-test('REQ-DSN-4 & SRS 4.3: UpdateFcmTokenUseCase memvalidasi token FCM tidak kosong sebelum menyimpan', async () => {
-  let saved = null;
-  const repo = {
-    async updateFcmToken(id, token) {
-      saved = { id, token };
-      return true;
+test('AuthController: login, me, dan updateFcmToken memvalidasi input dan profil Sequelize', async () => {
+  let updatedFcm = null;
+  const fakeModels = {
+    User: {
+      async findOne() {
+        return {
+          userid: 1,
+          username: '20240140260',
+          pass: 'hash:mhs123',
+          status: 'mhs',
+          mahasiswaProfile: {
+            mhsid: 1,
+            userid: 1,
+            nim: '20240140260',
+            namamhs: 'Dev Alldino Zain',
+            email: 'zain@student.umy.ac.id',
+          },
+        };
+      },
+      async findByPk(id) {
+        if (String(id) === '1') {
+          return {
+            userid: 1,
+            username: '20240140260',
+            status: 'mhs',
+            mahasiswaProfile: {
+              nim: '20240140260',
+              namamhs: 'Dev Alldino Zain',
+              email: 'zain@student.umy.ac.id',
+            },
+          };
+        }
+        return null;
+      },
+    },
+    Admin: { async findOne() { return null; } },
+    Dosen: { async findOne() { return null; } },
+    Mahasiswa: {
+      async findOne() { return null; },
+      async update(values, opts) {
+        updatedFcm = { values, opts };
+        return [1];
+      },
     },
   };
-  const useCase = new UpdateFcmTokenUseCase({ userRepository: repo });
 
-  await assert.rejects(() => useCase.execute({ id_user: '1' }, { fcm_token: '   ' }), (err) => err.statusCode === 400);
+  const controller = new AuthController({
+    models: fakeModels,
+    passwordHasher: { async compare(plain, hash) { return hash === `hash:${plain}`; } },
+    tokenService: { sign(payload) { return `jwt-${payload.id_user}-${payload.role}`; } },
+  });
 
-  const res = await useCase.execute({ id_user: '1' }, { fcm_token: 'fcm-device-token-abc' });
-  assert.deepEqual(saved, { id: '1', token: 'fcm-device-token-abc' });
-  assert.match(res.message, /berhasil/);
+  let emptyErr = null;
+  await controller.login({ body: { nomor_induk: '', password: '' } }, createMockRes(), (e) => { emptyErr = e; });
+  assert.equal(emptyErr.statusCode, 400);
+
+  const loginRes = createMockRes();
+  await controller.login({ body: { nomor_induk: '20240140260', password: 'mhs123' } }, loginRes, () => {});
+  assert.equal(loginRes.body.token, 'jwt-1-MAHASISWA');
+  assert.equal(loginRes.body.user.role, 'MAHASISWA');
+  assert.equal(loginRes.body.user.nomor_induk, '20240140260');
+
+  const meRes = createMockRes();
+  await controller.me({ user: { id_user: '1' } }, meRes, () => {});
+  assert.equal(meRes.body.id_user, '1');
+
+  const fcmRes = createMockRes();
+  await controller.updateFcmToken({ user: { id_user: '1' }, body: { fcm_token: 'token-abc' } }, fcmRes, () => {});
+  assert.equal(updatedFcm.values.fcm_token, 'token-abc');
+  assert.match(fcmRes.body.message, /berhasil/);
 });
 
-test('REQ-MHS-2 & REQ-MHS-4: ManageBroadcastsUseCase.getDetail dan BroadcastEntity menyertakan status baca', async () => {
-  const mapped = toBroadcastEntity({
-    id_pengumuman: 12,
-    id_mk: 3,
-    id_dosen: 5,
+test('BroadcastController.detail & toBroadcastDto: memetakan infobroadcast ke JSON DTO', async () => {
+  const dto = toBroadcastDto({
+    broadcastid: 12,
+    mkid: 3,
     judul: 'Detail Info',
     isi_pesan: 'Isi lengkap pengumuman',
     kategori: 'UMUM',
-    created_at: '2026-12-14',
-    is_read: true,
-    read_at: '2026-12-14T09:00:00Z',
+    created_at: '2026-12-15T00:00:00Z',
+    updated_at: null,
+    mataKuliah: { kodemk: 'TI501', namamk: 'PAM', kelas: 'A' },
+    dosen: { dosenid: 2, userid: 5, namadosen: 'Dosen PAM' },
   });
-  assert.equal(mapped.is_read, true);
-  assert.equal(mapped.read_at, '2026-12-14T09:00:00Z');
+  assert.equal(dto.id_pengumuman, '12');
+  assert.equal(dto.id_dosen, '5');
+  assert.equal(dto.kode_mk, 'TI501');
 
-  const useCase = new ManageBroadcastsUseCase({
-    broadcastRepository: {
-      async findByIdForRole(id, actor) {
-        return id === '12' && actor.role === 'MAHASISWA' ? mapped : null;
+  const controller = new BroadcastController({
+    models: {
+      Krs: { async findAll() { return [{ mkid: 3 }]; } },
+      InfoBroadcast: {
+        async findOne() {
+          return {
+            broadcastid: 12,
+            mkid: 3,
+            judul: 'Detail Info',
+            isi_pesan: 'Isi lengkap pengumuman',
+            kategori: 'UMUM',
+            created_at: '2026-12-15T00:00:00Z',
+            mataKuliah: { kodemk: 'TI501', namamk: 'PAM', kelas: 'A' },
+            dosen: { dosenid: 2, userid: 5, namadosen: 'Dosen PAM' },
+          };
+        },
       },
+      Dosen: {},
+      MataKuliah: {},
     },
-    courseRepository: {},
   });
 
-  await assert.rejects(() => useCase.getDetail({ id_user: '1', role: 'ADMIN' }, '12'), (err) => err.statusCode === 403);
-  await assert.rejects(() => useCase.getDetail({ id_user: '1', role: 'MAHASISWA' }, '999'), (err) => err.statusCode === 404);
+  let adminErr = null;
+  await controller.detail({ user: { id_user: '1', role: 'ADMIN' }, params: { id: '12' } }, createMockRes(), (e) => { adminErr = e; });
+  assert.equal(adminErr.statusCode, 403);
 
-  const detail = await useCase.getDetail({ id_user: '1', role: 'MAHASISWA' }, '12');
-  assert.equal(detail.id_pengumuman, '12');
+  const detailRes = createMockRes();
+  await controller.detail({ user: { id_user: '1', role: 'MAHASISWA' }, params: { id: '12' } }, detailRes, () => {});
+  assert.equal(detailRes.body.id_pengumuman, '12');
 });

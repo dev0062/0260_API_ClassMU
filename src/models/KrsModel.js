@@ -1,19 +1,22 @@
 const { DataTypes } = require('sequelize');
 
+/**
+ * Model ORM Sequelize untuk tabel `krs` (PostgreSQL).
+ */
 function defineKrsModel(sequelize) {
   return sequelize.define(
     'Krs',
     {
-      id_krs: {
+      krsid: {
         type: DataTypes.INTEGER,
         primaryKey: true,
         autoIncrement: true,
       },
-      id_mahasiswa: {
+      userid: {
         type: DataTypes.INTEGER,
         allowNull: false,
       },
-      id_mk: {
+      mkid: {
         type: DataTypes.INTEGER,
         allowNull: false,
       },

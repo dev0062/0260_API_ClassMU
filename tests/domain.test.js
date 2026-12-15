@@ -1,47 +1,60 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { toPublicUser } = require('../src/domain/entities/UserEntity');
-const { toCourseEntity } = require('../src/domain/entities/CourseEntity');
-const { toBroadcastEntity } = require('../src/domain/entities/BroadcastEntity');
+const { toApiRole, toDbStatus, toUserDto, toCourseDto, toBroadcastDto } = require('../src/utils/dtoMapper');
 const {
   isValidEmail,
   assertValidRole,
   assertValidBroadcastPayload,
   normalizePagination,
-} = require('../src/domain/validators/srsValidators');
+} = require('../src/utils/srsValidators');
 
-test('Domain Entities: toPublicUser menghapus password_hash dan menormalkan ID ke string', () => {
-  const user = toPublicUser({
-    id_user: 7,
-    nomor_induk: '20240140260',
-    nama_lengkap: 'Dev Alldino Zain',
-    email: 'zain@student.umy.ac.id',
-    password_hash: 'secret-bcrypt-hash',
-    role: 'MAHASISWA',
-    prodi: 'Teknologi Informasi',
-    is_active: true,
-    created_at: '2026-12-11',
-    updated_at: '2026-12-11',
+test('DTO Mapper: konversi status 7 tabel PostgreSQL <-> JSON DTO Android', () => {
+  assert.equal(toApiRole('admin'), 'ADMIN');
+  assert.equal(toApiRole('dosen'), 'DOSEN');
+  assert.equal(toApiRole('mhs'), 'MAHASISWA');
+  assert.equal(toDbStatus('MAHASISWA'), 'mhs');
+
+  const user = toUserDto({
+    userid: 7,
+    username: '20240140260',
+    status: 'mhs',
+    mahasiswaProfile: {
+      nim: '20240140260',
+      namamhs: 'Dev Alldino Zain',
+      email: 'zain@student.umy.ac.id',
+    },
   });
-
   assert.equal(user.id_user, '7');
-  assert.equal(user.password_hash, undefined);
+  assert.equal(user.role, 'MAHASISWA');
+  assert.equal(user.nama_lengkap, 'Dev Alldino Zain');
 
-  const course = toCourseEntity({
-    id_mk: 10, kode_mk: 'TI501', nama_mk: 'PAM', kelas: 'A', jadwal: 'Senin', ruang: 'Lab', id_dosen: 2,
-  });
+  const course = toCourseDto({
+    mkid: 10,
+    kodemk: 'TI501',
+    namamk: 'PAM',
+    kelas: 'A',
+    userid: 2,
+  }, 'Ganjil 2026');
   assert.equal(course.id_mk, '10');
   assert.equal(course.id_dosen, '2');
+  assert.equal(course.semester, 'Ganjil 2026');
 
-  const bc = toBroadcastEntity({
-    id_pengumuman: 3, id_mk: 10, id_dosen: 2, judul: 'Info', isi_pesan: 'Isi', kategori: 'UMUM', created_at: 'now',
+  const bc = toBroadcastDto({
+    broadcastid: 3,
+    mkid: 10,
+    judul: 'Info',
+    isi_pesan: 'Isi',
+    kategori: 'UMUM',
+    created_at: 'now',
+    dosen: { userid: 2, namadosen: 'Dosen A' },
   });
   assert.equal(bc.id_pengumuman, '3');
+  assert.equal(bc.id_dosen, '2');
   assert.equal(bc.updated_at, null);
 });
 
-test('SRS Validators: validasi email, role, payload broadcast, dan batas pagination maks 20 (SRS 5.1)', () => {
+test('SRS Validators: validasi email, role, payload broadcast, dan pagination maks 20', () => {
   assert.equal(isValidEmail('zain@student.umy.ac.id'), true);
   assert.equal(isValidEmail('bukan-email'), false);
   assert.equal(isValidEmail('user@localhost'), false);
@@ -56,7 +69,6 @@ test('SRS Validators: validasi email, role, payload broadcast, dan batas paginat
     (err) => err.statusCode === 400
   );
 
-  // SRS 5.1: maksimal 20 pesan per halaman
   assert.deepEqual(normalizePagination({ page: 1, limit: 99 }), { page: 1, limit: 20, offset: 0 });
   assert.deepEqual(normalizePagination({ page: 3, limit: 10 }), { page: 3, limit: 10, offset: 20 });
 });

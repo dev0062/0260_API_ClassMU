@@ -1,47 +1,60 @@
+const { getSequelizeInstance } = require('../config/database');
 const defineUserModel = require('./UserModel');
+const defineAdminModel = require('./AdminModel');
+const defineDosenModel = require('./DosenModel');
+const defineMahasiswaModel = require('./MahasiswaModel');
 const defineMataKuliahModel = require('./MataKuliahModel');
 const defineKrsModel = require('./KrsModel');
-const defineInfoPengumumanModel = require('./InfoPengumumanModel');
-const defineDetailBroadcastModel = require('./DetailBroadcastModel');
+const defineInfoBroadcastModel = require('./InfoBroadcastModel');
 
 /**
- * Registrasi 5 Model Sequelize (3NF) beserta asosiasi relasional antar tabel.
+ * Registrasi 7 Model ORM Sequelize sesuai tabel PostgreSQL:
+ * users, admin, dosen, mahasiswa, matakuliah, krs, infobroadcast.
  */
-function initModels(sequelize) {
+function initModels(sequelize = getSequelizeInstance()) {
   const User = defineUserModel(sequelize);
+  const Admin = defineAdminModel(sequelize);
+  const Dosen = defineDosenModel(sequelize);
+  const Mahasiswa = defineMahasiswaModel(sequelize);
   const MataKuliah = defineMataKuliahModel(sequelize);
   const Krs = defineKrsModel(sequelize);
-  const InfoPengumuman = defineInfoPengumumanModel(sequelize);
-  const DetailBroadcast = defineDetailBroadcastModel(sequelize);
+  const InfoBroadcast = defineInfoBroadcastModel(sequelize);
 
-  // Relasi Dosen -> MataKuliah
-  User.hasMany(MataKuliah, { foreignKey: 'id_dosen', as: 'mataKuliahDiampu' });
-  MataKuliah.belongsTo(User, { foreignKey: 'id_dosen', as: 'dosen' });
+  // Relasi 1:1 User -> Profil Role (Admin / Dosen / Mahasiswa)
+  User.hasOne(Admin, { foreignKey: 'userid', as: 'adminProfile' });
+  Admin.belongsTo(User, { foreignKey: 'userid', as: 'user' });
 
-  // Relasi Mahasiswa <-> MataKuliah (melalui KRS)
-  User.hasMany(Krs, { foreignKey: 'id_mahasiswa', as: 'krsList' });
-  Krs.belongsTo(User, { foreignKey: 'id_mahasiswa', as: 'mahasiswa' });
-  MataKuliah.hasMany(Krs, { foreignKey: 'id_mk', as: 'krsEntries' });
-  Krs.belongsTo(MataKuliah, { foreignKey: 'id_mk', as: 'mataKuliah' });
+  User.hasOne(Dosen, { foreignKey: 'userid', as: 'dosenProfile' });
+  Dosen.belongsTo(User, { foreignKey: 'userid', as: 'user' });
 
-  // Relasi MataKuliah & Dosen -> InfoPengumuman
-  MataKuliah.hasMany(InfoPengumuman, { foreignKey: 'id_mk', as: 'pengumumanList' });
-  InfoPengumuman.belongsTo(MataKuliah, { foreignKey: 'id_mk', as: 'mataKuliah' });
-  User.hasMany(InfoPengumuman, { foreignKey: 'id_dosen', as: 'broadcastTerkirim' });
-  InfoPengumuman.belongsTo(User, { foreignKey: 'id_dosen', as: 'dosen' });
+  User.hasOne(Mahasiswa, { foreignKey: 'userid', as: 'mahasiswaProfile' });
+  Mahasiswa.belongsTo(User, { foreignKey: 'userid', as: 'user' });
 
-  // Relasi InfoPengumuman & Mahasiswa -> DetailBroadcast (status baca)
-  InfoPengumuman.hasMany(DetailBroadcast, { foreignKey: 'id_pengumuman', as: 'readDetails' });
-  DetailBroadcast.belongsTo(InfoPengumuman, { foreignKey: 'id_pengumuman', as: 'pengumuman' });
-  User.hasMany(DetailBroadcast, { foreignKey: 'id_mahasiswa', as: 'readLogs' });
-  DetailBroadcast.belongsTo(User, { foreignKey: 'id_mahasiswa', as: 'mahasiswa' });
+  // Relasi User (Dosen) -> MataKuliah
+  User.hasMany(MataKuliah, { foreignKey: 'userid', as: 'mataKuliahDiampu' });
+  MataKuliah.belongsTo(User, { foreignKey: 'userid', as: 'dosenUser' });
+
+  // Relasi User (Mahasiswa) <-> MataKuliah melalui KRS
+  User.hasMany(Krs, { foreignKey: 'userid', as: 'krsList' });
+  Krs.belongsTo(User, { foreignKey: 'userid', as: 'mahasiswaUser' });
+  MataKuliah.hasMany(Krs, { foreignKey: 'mkid', as: 'krsEntries' });
+  Krs.belongsTo(MataKuliah, { foreignKey: 'mkid', as: 'mataKuliah' });
+
+  // Relasi Dosen & MataKuliah -> InfoBroadcast
+  Dosen.hasMany(InfoBroadcast, { foreignKey: 'dosenid', as: 'broadcastList' });
+  InfoBroadcast.belongsTo(Dosen, { foreignKey: 'dosenid', as: 'dosen' });
+  MataKuliah.hasMany(InfoBroadcast, { foreignKey: 'mkid', as: 'pengumumanList' });
+  InfoBroadcast.belongsTo(MataKuliah, { foreignKey: 'mkid', as: 'mataKuliah' });
 
   return {
+    sequelize,
     User,
+    Admin,
+    Dosen,
+    Mahasiswa,
     MataKuliah,
     Krs,
-    InfoPengumuman,
-    DetailBroadcast,
+    InfoBroadcast,
   };
 }
 

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { createAuthenticateToken, requireRole } = require('../src/middleware/authMiddleware');
 const notFoundHandler = require('../src/middleware/notFoundHandler');
 const errorHandler = require('../src/middleware/errorHandler');
-const AppError = require('../src/domain/errors/AppError');
+const AppError = require('../src/utils/AppError');
 
 test('Auth & RBAC Middleware: memvalidasi header Bearer JWT dan pembatasan role (SRS 4.4 & 5.3)', () => {
   const tokenService = {
@@ -15,12 +15,10 @@ test('Auth & RBAC Middleware: memvalidasi header Bearer JWT dan pembatasan role 
   };
   const authenticate = createAuthenticateToken(tokenService);
 
-  // Tanpa token -> 401
   let capturedErr = null;
   authenticate({ headers: {} }, {}, (err) => { capturedErr = err; });
   assert.equal(capturedErr.statusCode, 401);
 
-  // Token valid -> req.user terisi
   const req = { headers: { authorization: 'Bearer valid-token' } };
   let calledNext = false;
   authenticate(req, {}, (err) => {
@@ -30,13 +28,12 @@ test('Auth & RBAC Middleware: memvalidasi header Bearer JWT dan pembatasan role 
   assert.equal(calledNext, true);
   assert.equal(req.user.role, 'ADMIN');
 
-  // Role tidak diizinkan -> 403
   let rbacErr = null;
   requireRole('DOSEN')(req, {}, (err) => { rbacErr = err; });
   assert.equal(rbacErr.statusCode, 403);
 });
 
-test('NotFoundHandler & ErrorHandler: mengembalikan status JSON terstandar', () => {
+test('NotFoundHandler & ErrorHandler: mengembalikan status JSON untuk AppError, Unique Constraint, dan Trigger PG', () => {
   let notFoundErr = null;
   notFoundHandler({ method: 'GET', originalUrl: '/api/unknown' }, {}, (err) => {
     notFoundErr = err;
@@ -44,20 +41,23 @@ test('NotFoundHandler & ErrorHandler: mengembalikan status JSON terstandar', () 
   assert.ok(notFoundErr instanceof AppError);
   assert.equal(notFoundErr.statusCode, 404);
 
-  let statusCode = 0;
-  let body = null;
-  const mockRes = {
-    status(code) {
-      statusCode = code;
-      return this;
-    },
-    json(payload) {
-      body = payload;
-      return this;
-    },
+  const makeMockRes = () => {
+    const out = { statusCode: 0, body: null };
+    out.status = (code) => { out.statusCode = code; return out; };
+    out.json = (payload) => { out.body = payload; return out; };
+    return out;
   };
 
-  errorHandler(notFoundErr, {}, mockRes, () => {});
-  assert.equal(statusCode, 404);
-  assert.match(body.message, /tidak ditemukan/);
+  const res404 = makeMockRes();
+  errorHandler(notFoundErr, {}, res404, () => {});
+  assert.equal(res404.statusCode, 404);
+
+  const res409 = makeMockRes();
+  errorHandler({ name: 'SequelizeUniqueConstraintError', original: { code: '23505' } }, {}, res409, () => {});
+  assert.equal(res409.statusCode, 409);
+
+  const resTrigger = makeMockRes();
+  errorHandler({ original: { code: 'P0001', message: 'Pelanggaran SRS' } }, {}, resTrigger, () => {});
+  assert.equal(resTrigger.statusCode, 400);
+  assert.equal(resTrigger.body.message, 'Pelanggaran SRS');
 });

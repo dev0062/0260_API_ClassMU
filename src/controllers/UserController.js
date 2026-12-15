@@ -1,9 +1,20 @@
+const AppError = require('../utils/AppError');
+const { isValidEmail, assertValidRole, assertValidPassword } = require('../utils/srsValidators');
+const { toDbStatus, toUserDto } = require('../utils/dtoMapper');
+
+const PROFILE_INCLUDES = [
+  { association: 'adminProfile', required: false },
+  { association: 'dosenProfile', required: false },
+  { association: 'mahasiswaProfile', required: false },
+];
+
 /**
- * HTTP Controller Manajemen User oleh Admin (delegasi penuh ke ManageUsersUseCase).
+ * Controller Manajemen User oleh Admin (Model: User, Admin, Dosen, Mahasiswa).
  */
 class UserController {
-  constructor({ manageUsersUseCase }) {
-    this.manageUsersUseCase = manageUsersUseCase;
+  constructor({ models, passwordHasher }) {
+    this.models = models;
+    this.passwordHasher = passwordHasher;
     this.list = this.list.bind(this);
     this.create = this.create.bind(this);
     this.update = this.update.bind(this);
@@ -11,10 +22,53 @@ class UserController {
     this.remove = this.remove.bind(this);
   }
 
+  async _createRoleProfile(dbStatus, { userid, nomorInduk, namaLengkap, email }, transaction) {
+    const { Admin, Dosen, Mahasiswa } = this.models;
+    if (dbStatus === 'admin') {
+      return Admin.create({ userid, namaadmin: namaLengkap, email }, { transaction });
+    }
+    if (dbStatus === 'dosen') {
+      return Dosen.create({ userid, nidn: nomorInduk, namadosen: namaLengkap, email }, { transaction });
+    }
+    return Mahasiswa.create({ userid, nim: nomorInduk, namamhs: namaLengkap, email }, { transaction });
+  }
+
+  async _deleteRoleProfiles(userid, transaction) {
+    const { Admin, Dosen, Mahasiswa } = this.models;
+    await Promise.all([
+      Admin.destroy({ where: { userid }, transaction }),
+      Dosen.destroy({ where: { userid }, transaction }),
+      Mahasiswa.destroy({ where: { userid }, transaction }),
+    ]);
+  }
+
   async list(req, res, next) {
     try {
-      const { search, role } = req.query || {};
-      const users = await this.manageUsersUseCase.listUsers({ search, role });
+      const { search = '', role = null } = req.query || {};
+      const where = {};
+      if (role) {
+        assertValidRole(role);
+        where.status = toDbStatus(role);
+      }
+
+      const rows = await this.models.User.findAll({
+        where,
+        include: PROFILE_INCLUDES,
+        order: [['userid', 'DESC']],
+      });
+
+      const keyword = String(search || '').trim().toLowerCase();
+      const users = rows
+        .map(toUserDto)
+        .filter((u) => {
+          if (!keyword) return true;
+          return (
+            u.nama_lengkap.toLowerCase().includes(keyword) ||
+            u.nomor_induk.toLowerCase().includes(keyword) ||
+            u.email.toLowerCase().includes(keyword)
+          );
+        });
+
       return res.json(users);
     } catch (err) {
       return next(err);
@@ -23,8 +77,42 @@ class UserController {
 
   async create(req, res, next) {
     try {
-      const created = await this.manageUsersUseCase.createUser(req.body);
-      return res.status(201).json(created);
+      const { nomor_induk, nama_lengkap, email, password, role } = req.body || {};
+      if (!nomor_induk || !nama_lengkap || !email || !password || !role) {
+        throw new AppError(400, 'Seluruh kolom wajib harus diisi.');
+      }
+      if (!isValidEmail(email)) {
+        throw new AppError(400, 'Format email tidak valid.');
+      }
+      assertValidRole(role);
+      assertValidPassword(password, 'Kata sandi');
+
+      const cleanNomorInduk = String(nomor_induk).trim();
+      const cleanNama = String(nama_lengkap).trim();
+      const cleanEmail = String(email).trim().toLowerCase();
+      const dbStatus = toDbStatus(role);
+      const hashedPass = await this.passwordHasher.hash(String(password));
+
+      const createdUserId = await this.models.sequelize.transaction(async (transaction) => {
+        const createdUser = await this.models.User.create(
+          { username: cleanNomorInduk, pass: hashedPass, status: dbStatus },
+          { transaction }
+        );
+        await this._createRoleProfile(
+          dbStatus,
+          {
+            userid: createdUser.userid,
+            nomorInduk: cleanNomorInduk,
+            namaLengkap: cleanNama,
+            email: cleanEmail,
+          },
+          transaction
+        );
+        return createdUser.userid;
+      });
+
+      const fullUser = await this.models.User.findByPk(createdUserId, { include: PROFILE_INCLUDES });
+      return res.status(201).json(toUserDto(fullUser));
     } catch (err) {
       return next(err);
     }
@@ -32,9 +120,70 @@ class UserController {
 
   async update(req, res, next) {
     try {
+      const { id } = req.params;
       const actorId = req.user ? req.user.id_user : null;
-      const updated = await this.manageUsersUseCase.updateUser(req.params.id, req.body, actorId);
-      return res.json(updated);
+      const { nomor_induk, nama_lengkap, email, role, is_active } = req.body || {};
+
+      if (!nomor_induk || !nama_lengkap || !email || !role) {
+        throw new AppError(400, 'Nomor induk, nama lengkap, email, dan role wajib diisi.');
+      }
+      if (!isValidEmail(email)) {
+        throw new AppError(400, 'Format email tidak valid.');
+      }
+      assertValidRole(role);
+
+      if (actorId && String(actorId) === String(id) && is_active === false) {
+        throw new AppError(400, 'Admin tidak dapat menonaktifkan akunnya sendiri yang sedang aktif.');
+      }
+
+      const existing = await this.models.User.findByPk(id);
+      if (!existing) {
+        throw new AppError(404, 'Pengguna tidak ditemukan.');
+      }
+
+      const cleanNomorInduk = String(nomor_induk).trim();
+      const cleanNama = String(nama_lengkap).trim();
+      const cleanEmail = String(email).trim().toLowerCase();
+      const targetStatus = toDbStatus(role);
+
+      await this.models.sequelize.transaction(async (transaction) => {
+        if (existing.status !== targetStatus) {
+          await this._deleteRoleProfiles(existing.userid, transaction);
+          await existing.update({ username: cleanNomorInduk, status: targetStatus }, { transaction });
+          await this._createRoleProfile(
+            targetStatus,
+            {
+              userid: existing.userid,
+              nomorInduk: cleanNomorInduk,
+              namaLengkap: cleanNama,
+              email: cleanEmail,
+            },
+            transaction
+          );
+          return;
+        }
+
+        await existing.update({ username: cleanNomorInduk }, { transaction });
+        if (targetStatus === 'admin') {
+          await this.models.Admin.update(
+            { namaadmin: cleanNama, email: cleanEmail },
+            { where: { userid: existing.userid }, transaction }
+          );
+        } else if (targetStatus === 'dosen') {
+          await this.models.Dosen.update(
+            { nidn: cleanNomorInduk, namadosen: cleanNama, email: cleanEmail },
+            { where: { userid: existing.userid }, transaction }
+          );
+        } else {
+          await this.models.Mahasiswa.update(
+            { nim: cleanNomorInduk, namamhs: cleanNama, email: cleanEmail },
+            { where: { userid: existing.userid }, transaction }
+          );
+        }
+      });
+
+      const updated = await this.models.User.findByPk(existing.userid, { include: PROFILE_INCLUDES });
+      return res.json(toUserDto(updated));
     } catch (err) {
       return next(err);
     }
@@ -42,8 +191,19 @@ class UserController {
 
   async resetPassword(req, res, next) {
     try {
-      const result = await this.manageUsersUseCase.resetPassword(req.params.id, req.body);
-      return res.json(result);
+      const { new_password } = req.body || {};
+      assertValidPassword(new_password, 'Kata sandi baru');
+
+      const hashedPass = await this.passwordHasher.hash(String(new_password));
+      const [affected] = await this.models.User.update(
+        { pass: hashedPass },
+        { where: { userid: req.params.id } }
+      );
+      if (!affected) {
+        throw new AppError(404, 'Pengguna tidak ditemukan.');
+      }
+
+      return res.json({ message: 'Kata sandi pengguna berhasil direset.' });
     } catch (err) {
       return next(err);
     }
@@ -51,7 +211,23 @@ class UserController {
 
   async remove(req, res, next) {
     try {
-      await this.manageUsersUseCase.deleteUser(req.user.id_user, req.params.id);
+      const actorUserId = req.user.id_user;
+      const targetUserId = req.params.id;
+
+      if (String(actorUserId) === String(targetUserId)) {
+        throw new AppError(400, 'Admin tidak dapat menghapus akunnya sendiri yang sedang aktif.');
+      }
+
+      const existing = await this.models.User.findByPk(targetUserId);
+      if (!existing) {
+        throw new AppError(404, 'Pengguna tidak ditemukan.');
+      }
+
+      await this.models.sequelize.transaction(async (transaction) => {
+        await this._deleteRoleProfiles(existing.userid, transaction);
+        await this.models.User.destroy({ where: { userid: existing.userid }, transaction });
+      });
+
       return res.status(204).send();
     } catch (err) {
       return next(err);

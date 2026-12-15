@@ -1,11 +1,11 @@
-const AppError = require('../errors/AppError');
+const AppError = require('./AppError');
 const {
   ALLOWED_ROLES,
   ALLOWED_CATEGORIES,
   MAX_BROADCAST_TITLE_LENGTH,
   MAX_BROADCAST_BODY_LENGTH,
   MIN_PASSWORD_LENGTH,
-} = require('../constants/srsRules');
+} = require('./srsRules');
 
 const DEFAULT_PAGE_LIMIT = 20;
 const MAX_PAGE_LIMIT = 20;

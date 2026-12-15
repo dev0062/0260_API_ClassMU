@@ -1,10 +1,10 @@
-const AppError = require('../domain/errors/AppError');
+const AppError = require('../utils/AppError');
 
 /**
- * Middleware 404 untuk endpoint yang tidak terdaftar pada REST API ClassMU.
+ * Middleware penanganan endpoint tidak ditemukan (404 JSON).
  */
 function notFoundHandler(req, _res, next) {
-  return next(new AppError(404, `Endpoint ${req.method} ${req.originalUrl} tidak ditemukan.`));
+  next(new AppError(404, `Endpoint ${req.method} ${req.originalUrl} tidak ditemukan.`));
 }
 
 module.exports = notFoundHandler;
