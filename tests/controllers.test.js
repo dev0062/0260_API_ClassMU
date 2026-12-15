@@ -1,11 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const AuthController = require('../src/interfaces/http/controllers/AuthController');
-const UserController = require('../src/interfaces/http/controllers/UserController');
-const CourseController = require('../src/interfaces/http/controllers/CourseController');
-const BroadcastController = require('../src/interfaces/http/controllers/BroadcastController');
-const HealthController = require('../src/interfaces/http/controllers/HealthController');
+const AuthController = require('../src/controllers/AuthController');
+const UserController = require('../src/controllers/UserController');
+const CourseController = require('../src/controllers/CourseController');
+const BroadcastController = require('../src/controllers/BroadcastController');
+const HealthController = require('../src/controllers/HealthController');
 
 function createMockRes() {
   return {
@@ -69,7 +69,9 @@ test('HTTP Controllers: Auth, User, Course, Broadcast, dan Health mendelegasikan
   assert.equal(readRes.statusCode, 204);
   assert.equal(readRes.sent, true);
 
-  const healthCtrl = new HealthController({ pool: { async query() { return { rows: [1] }; } } });
+  const healthCtrl = new HealthController({
+    sequelize: { async authenticate() {} },
+  });
   const healthRes = createMockRes();
   await healthCtrl.check({}, healthRes);
   assert.equal(healthRes.body.status, 'ok');

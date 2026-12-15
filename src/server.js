@@ -4,17 +4,17 @@ const cors = require('cors');
 const morgan = require('morgan');
 
 const createContainer = require('./container');
-const createHealthRouter = require('./interfaces/http/routes/healthRoutes');
-const createAuthRouter = require('./interfaces/http/routes/authRoutes');
-const createUserRouter = require('./interfaces/http/routes/userRoutes');
-const createCourseRouter = require('./interfaces/http/routes/courseRoutes');
-const createBroadcastRouter = require('./interfaces/http/routes/broadcastRoutes');
-const notFoundHandler = require('./interfaces/http/middleware/notFoundHandler');
-const errorHandler = require('./interfaces/http/middleware/errorHandler');
+const createHealthRouter = require('./routes/healthRoutes');
+const createAuthRouter = require('./routes/authRoutes');
+const createUserRouter = require('./routes/userRoutes');
+const createCourseRouter = require('./routes/courseRoutes');
+const createBroadcastRouter = require('./routes/broadcastRoutes');
+const notFoundHandler = require('./middleware/notFoundHandler');
+const errorHandler = require('./middleware/errorHandler');
 
-function createApp() {
+function createApp({ sequelize } = {}) {
   const app = express();
-  const container = createContainer();
+  const container = createContainer(sequelize);
 
   app.use(cors());
   app.use(express.json());
@@ -28,15 +28,28 @@ function createApp() {
 
   app.use(notFoundHandler);
   app.use(errorHandler);
+  app.locals.sequelize = container.sequelize;
   return app;
 }
 
-if (require.main === module) {
+async function startServer() {
   const app = createApp();
   const PORT = process.env.PORT || 8080;
-  app.listen(PORT, () => {
+
+  try {
+    await app.locals.sequelize.authenticate();
+    console.log('Koneksi PostgreSQL melalui Sequelize ORM berhasil.');
+  } catch (err) {
+    console.error('Gagal menghubungkan Sequelize ke PostgreSQL:', err.message);
+  }
+
+  return app.listen(PORT, () => {
     console.log(`ClassMU REST API berjalan di http://localhost:${PORT}`);
   });
 }
 
-module.exports = { createApp };
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = { createApp, startServer };

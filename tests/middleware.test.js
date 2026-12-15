@@ -1,9 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createAuthenticateToken, requireRole } = require('../src/interfaces/http/middleware/authMiddleware');
-const notFoundHandler = require('../src/interfaces/http/middleware/notFoundHandler');
-const errorHandler = require('../src/interfaces/http/middleware/errorHandler');
+const { createAuthenticateToken, requireRole } = require('../src/middleware/authMiddleware');
+const notFoundHandler = require('../src/middleware/notFoundHandler');
+const errorHandler = require('../src/middleware/errorHandler');
 const AppError = require('../src/domain/errors/AppError');
 
 test('Auth & RBAC Middleware: memvalidasi header Bearer JWT dan pembatasan role (SRS 4.4 & 5.3)', () => {

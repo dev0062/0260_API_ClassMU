@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const ConsoleNotificationService = require('../src/infrastructure/notifications/ConsoleNotificationService');
-const ManageBroadcastsUseCase = require('../src/application/usecases/broadcasts/ManageBroadcastsUseCase');
+const ConsoleNotificationService = require('../src/utils/ConsoleNotificationService');
+const ManageBroadcastsUseCase = require('../src/usecases/broadcasts/ManageBroadcastsUseCase');
 
 test('REQ-DSN-4: Pembuatan broadcast otomatis memicu pengiriman notifikasi topik mata kuliah', async () => {
   const silentLogger = { info() {} };

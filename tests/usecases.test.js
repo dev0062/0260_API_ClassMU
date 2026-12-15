@@ -1,10 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const LoginUseCase = require('../src/application/usecases/auth/LoginUseCase');
-const ManageUsersUseCase = require('../src/application/usecases/users/ManageUsersUseCase');
-const GetCoursesByRoleUseCase = require('../src/application/usecases/courses/GetCoursesByRoleUseCase');
-const ManageBroadcastsUseCase = require('../src/application/usecases/broadcasts/ManageBroadcastsUseCase');
+const LoginUseCase = require('../src/usecases/auth/LoginUseCase');
+const ManageUsersUseCase = require('../src/usecases/users/ManageUsersUseCase');
+const GetCoursesByRoleUseCase = require('../src/usecases/courses/GetCoursesByRoleUseCase');
+const ManageBroadcastsUseCase = require('../src/usecases/broadcasts/ManageBroadcastsUseCase');
 const AppError = require('../src/domain/errors/AppError');
 
 test('REQ-AUTH-2 & REQ-AUTH-4: LoginUseCase memvalidasi kolom kosong, kredensial salah, dan akun nonaktif', async () => {

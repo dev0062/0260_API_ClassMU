@@ -1,9 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const GetCurrentProfileUseCase = require('../src/application/usecases/auth/GetCurrentProfileUseCase');
-const UpdateFcmTokenUseCase = require('../src/application/usecases/auth/UpdateFcmTokenUseCase');
-const ManageBroadcastsUseCase = require('../src/application/usecases/broadcasts/ManageBroadcastsUseCase');
+const GetCurrentProfileUseCase = require('../src/usecases/auth/GetCurrentProfileUseCase');
+const UpdateFcmTokenUseCase = require('../src/usecases/auth/UpdateFcmTokenUseCase');
+const ManageBroadcastsUseCase = require('../src/usecases/broadcasts/ManageBroadcastsUseCase');
 const { toBroadcastEntity } = require('../src/domain/entities/BroadcastEntity');
 
 test('REQ-AUTH-3 & REQ-AUTH-4: GetCurrentProfileUseCase memvalidasi akun aktif dan menolak akun nonaktif', async () => {

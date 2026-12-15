@@ -1,37 +1,44 @@
-const pool = require('./config/db');
-const PasswordHasher = require('./infrastructure/security/PasswordHasher');
-const JwtTokenService = require('./infrastructure/security/JwtTokenService');
-const ConsoleNotificationService = require('./infrastructure/notifications/ConsoleNotificationService');
-const PgUserRepository = require('./infrastructure/repositories/PgUserRepository');
-const PgCourseRepository = require('./infrastructure/repositories/PgCourseRepository');
-const PgBroadcastRepository = require('./infrastructure/repositories/PgBroadcastRepository');
+const { createSequelizeInstance } = require('./config/database');
+const { initModels } = require('./models');
 
-const LoginUseCase = require('./application/usecases/auth/LoginUseCase');
-const GetCurrentProfileUseCase = require('./application/usecases/auth/GetCurrentProfileUseCase');
-const UpdateFcmTokenUseCase = require('./application/usecases/auth/UpdateFcmTokenUseCase');
-const ManageUsersUseCase = require('./application/usecases/users/ManageUsersUseCase');
-const GetCoursesByRoleUseCase = require('./application/usecases/courses/GetCoursesByRoleUseCase');
-const ManageBroadcastsUseCase = require('./application/usecases/broadcasts/ManageBroadcastsUseCase');
+const PasswordHasher = require('./utils/PasswordHasher');
+const JwtTokenService = require('./utils/JwtTokenService');
+const ConsoleNotificationService = require('./utils/ConsoleNotificationService');
 
-const AuthController = require('./interfaces/http/controllers/AuthController');
-const UserController = require('./interfaces/http/controllers/UserController');
-const CourseController = require('./interfaces/http/controllers/CourseController');
-const BroadcastController = require('./interfaces/http/controllers/BroadcastController');
-const HealthController = require('./interfaces/http/controllers/HealthController');
-const { createAuthenticateToken } = require('./interfaces/http/middleware/authMiddleware');
+const SequelizeUserRepository = require('./repositories/SequelizeUserRepository');
+const SequelizeCourseRepository = require('./repositories/SequelizeCourseRepository');
+const SequelizeBroadcastRepository = require('./repositories/SequelizeBroadcastRepository');
+
+const LoginUseCase = require('./usecases/auth/LoginUseCase');
+const GetCurrentProfileUseCase = require('./usecases/auth/GetCurrentProfileUseCase');
+const UpdateFcmTokenUseCase = require('./usecases/auth/UpdateFcmTokenUseCase');
+const ManageUsersUseCase = require('./usecases/users/ManageUsersUseCase');
+const GetCoursesByRoleUseCase = require('./usecases/courses/GetCoursesByRoleUseCase');
+const ManageBroadcastsUseCase = require('./usecases/broadcasts/ManageBroadcastsUseCase');
+
+const AuthController = require('./controllers/AuthController');
+const UserController = require('./controllers/UserController');
+const CourseController = require('./controllers/CourseController');
+const BroadcastController = require('./controllers/BroadcastController');
+const HealthController = require('./controllers/HealthController');
+const { createAuthenticateToken } = require('./middleware/authMiddleware');
 
 /**
- * Composition Root Clean Architecture Backend ClassMU.
- * Merakit Infrastructure -> Application UseCases -> HTTP Controllers & Middleware.
+ * Composition Root Clean Architecture Backend ClassMU (ORM Sequelize + PostgreSQL).
+ * Merakit Sequelize Models -> Repositories -> Use Cases -> Controllers & Middleware.
  */
-function createContainer() {
-  // Infrastructure
+function createContainer(sequelizeInstance = createSequelizeInstance()) {
+  const models = initModels(sequelizeInstance);
+
+  // Utilities & Adapters
   const passwordHasher = new PasswordHasher();
   const tokenService = new JwtTokenService();
   const notificationService = new ConsoleNotificationService();
-  const userRepository = new PgUserRepository(pool);
-  const courseRepository = new PgCourseRepository(pool);
-  const broadcastRepository = new PgBroadcastRepository(pool);
+
+  // Sequelize ORM Repositories
+  const userRepository = new SequelizeUserRepository(models.User);
+  const courseRepository = new SequelizeCourseRepository(models);
+  const broadcastRepository = new SequelizeBroadcastRepository(models);
 
   // Application Use Cases
   const loginUseCase = new LoginUseCase({
@@ -58,9 +65,9 @@ function createContainer() {
     notificationService,
   });
 
-  // HTTP Interfaces
+  // HTTP Controllers & Middleware
   const authenticateToken = createAuthenticateToken(tokenService);
-  const healthController = new HealthController({ pool });
+  const healthController = new HealthController({ sequelize: sequelizeInstance });
   const authController = new AuthController({
     loginUseCase,
     getCurrentProfileUseCase,
@@ -71,6 +78,8 @@ function createContainer() {
   const broadcastController = new BroadcastController({ manageBroadcastsUseCase });
 
   return {
+    sequelize: sequelizeInstance,
+    models,
     authenticateToken,
     healthController,
     authController,
