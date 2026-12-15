@@ -30,7 +30,7 @@ function createApp({ sequelize } = {}) {
 
   const passwordHasher = new PasswordHasher();
   const tokenService = new JwtTokenService();
-  const notificationService = new ConsoleNotificationService();
+  const notificationService = new ConsoleNotificationService({ models });
   const authenticateToken = createAuthenticateToken(tokenService);
 
   const controllers = {
