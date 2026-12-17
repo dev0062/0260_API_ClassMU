@@ -59,12 +59,41 @@ class BroadcastController {
   }
 
   _normalizeTargetKelas(rawKelas) {
-    const clean = String(rawKelas || 'ALL').trim().toUpperCase();
-    if (!clean || clean === 'SEMUA' || clean === 'ALL') return 'ALL';
-    if (clean.length > 5) {
-      throw new AppError(400, 'Kelas tujuan maksimal 5 karakter (contoh: A, B, atau ALL).');
+    const clean = String(rawKelas || '').trim().toUpperCase();
+    if (!clean || clean === 'SEMUA' || clean === 'ALL') {
+      throw new AppError(400, 'Kelas tujuan wajib dipilih secara spesifik (tidak boleh Semua Kelas).');
+    }
+    if (!/^[A-Z]{1,2}$/.test(clean)) {
+      throw new AppError(400, 'Format kelas tidak valid (1–2 huruf kapital, contoh: A, B, AA).');
     }
     return clean;
+  }
+
+  async _assertCourseClassAllowed(kodemk, targetKelas, nidn = null) {
+    let activeClasses = null;
+    if (this._hasRawQuery()) {
+      const sql = nidn
+        ? 'SELECT DISTINCT UPPER(kelas) AS kelas FROM v_krs_mahasiswa WHERE kodemk = :kodemk AND nidn = :nidn'
+        : 'SELECT DISTINCT UPPER(kelas) AS kelas FROM v_krs_mahasiswa WHERE kodemk = :kodemk';
+      const rows = await this.models.sequelize.query(sql, {
+        replacements: { kodemk: String(kodemk), ...(nidn ? { nidn: String(nidn) } : {}) },
+        type: QueryTypes.SELECT,
+      });
+      activeClasses = new Set(rows.map((r) => String(r.kelas || '').trim().toUpperCase()).filter(Boolean));
+    } else if (this.models?.Krs?.findAll) {
+      const rows = await this.models.Krs.findAll({
+        where: { kodemk: String(kodemk) },
+        attributes: ['kelas'],
+      });
+      activeClasses = new Set(rows.map((r) => String(r.kelas || '').trim().toUpperCase()).filter(Boolean));
+    }
+
+    if (activeClasses !== null && !activeClasses.has(targetKelas)) {
+      throw new AppError(
+        403,
+        `Anda tidak mengampu kelas ${targetKelas} pada mata kuliah ${kodemk}.`
+      );
+    }
   }
 
   _matchesMahasiswaKelas(broadcastKelas, allowedKelasSet) {
@@ -344,7 +373,7 @@ class BroadcastController {
         throw new AppError(403, 'Hanya Dosen yang dapat mengirim pesan broadcast.');
       }
 
-      const { id_mk, kode_mk, kelas = 'ALL', kategori = 'UMUM', judul, isi_pesan } = req.body || {};
+      const { id_mk, kode_mk, kelas, kategori = 'UMUM', judul, isi_pesan } = req.body || {};
       const cleanKodeMk = String(kode_mk || id_mk || '').trim();
       if (!cleanKodeMk) {
         throw new AppError(400, 'Mata kuliah wajib dipilih.');
@@ -362,6 +391,7 @@ class BroadcastController {
       if (!ownedCourse) {
         throw new AppError(403, 'Anda tidak mengampu mata kuliah tersebut.');
       }
+      await this._assertCourseClassAllowed(ownedCourse.kodemk, cleanKelas, dosen.nidn);
 
       const attachment = this._resolveAttachmentFromRequest(req);
       let dto;
@@ -469,19 +499,17 @@ class BroadcastController {
         }
       }
 
-      const nextKelas = kelas !== undefined
-        ? this._normalizeTargetKelas(kelas)
-        : (existing.kelas || 'ALL');
+      const nextKelas = this._normalizeTargetKelas(kelas !== undefined ? kelas : existing.kelas);
+      const previousKodeMk = String(existing.kodemk);
+      const previousKelas = String(existing.kelas || '').trim().toUpperCase();
+      const finalKodeMk = nextKodeMk || previousKodeMk;
+      await this._assertCourseClassAllowed(finalKodeMk, nextKelas, dosen.nidn);
 
       const attachment = this._resolveAttachmentFromRequest(
         req,
         existing.attachment_uri,
         existing.attachment_name
       );
-
-      const previousKodeMk = String(existing.kodemk);
-      const previousKelas = String(existing.kelas || 'ALL').trim().toUpperCase();
-      const finalKodeMk = nextKodeMk || previousKodeMk;
 
       await existing.update({
         ...(nextKodeMk ? { kodemk: nextKodeMk } : {}),
@@ -493,7 +521,7 @@ class BroadcastController {
         attachment_name: attachment.attachment_name,
       });
 
-      if ((finalKodeMk !== previousKodeMk || nextKelas !== previousKelas) && nextKelas !== 'ALL') {
+      if (finalKodeMk !== previousKodeMk || nextKelas !== previousKelas) {
         const allowedUsernames = await this._findAllowedReactorUsernames(finalKodeMk, nextKelas);
         if (allowedUsernames) {
           this.reactionStore.pruneUsers(existing.broadcastid, allowedUsernames);

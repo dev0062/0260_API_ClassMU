@@ -16,6 +16,7 @@ test('REQ-DSN-4: Pembuatan broadcast melalui BroadcastController memanggil SP sp
       sequelize: {
         async query(sql) {
           calledSql.push(sql);
+          if (sql.includes('v_krs_mahasiswa')) return [{ kelas: 'A' }];
           if (sql.includes('SELECT broadcastid')) return [{ broadcastid: 42 }];
           if (sql.includes('v_broadcast_lengkap')) {
             return [
@@ -24,6 +25,7 @@ test('REQ-DSN-4: Pembuatan broadcast melalui BroadcastController memanggil SP sp
                 kodemk: 'TI501',
                 namamk: 'PAM',
                 semester: '5',
+                kelas: 'A',
                 nidn: '0415088702',
                 namadosen: 'Dosen PAM',
                 dosen_username: 'dosen.pam',
@@ -65,7 +67,7 @@ test('REQ-DSN-4: Pembuatan broadcast melalui BroadcastController memanggil SP sp
   await controller.create(
     {
       user: { id_user: 'dosen.pam', role: 'DOSEN' },
-      body: { id_mk: 'TI501', kategori: 'RUANGAN', judul: 'Pindah ke Lab 302', isi_pesan: 'Kuliah dimulai jam 08:30 WIB.' },
+      body: { id_mk: 'TI501', kelas: 'A', kategori: 'RUANGAN', judul: 'Pindah ke Lab 302', isi_pesan: 'Kuliah dimulai jam 08:30 WIB.' },
     },
     res,
     () => {}
@@ -75,8 +77,52 @@ test('REQ-DSN-4: Pembuatan broadcast melalui BroadcastController memanggil SP sp
   assert.equal(res.body.id_pengumuman, '42');
   assert.ok(calledSql.some((s) => s.includes('CALL sp_kirim_broadcast')));
   assert.equal(notificationService.dispatchedEvents.length, 1);
-  assert.equal(notificationService.dispatchedEvents[0].topic, 'course_TI501');
+  assert.equal(notificationService.dispatchedEvents[0].topic, 'course_TI501_A');
   assert.equal(notificationService.dispatchedEvents[0].notification.title, '[RUANGAN] Pindah ke Lab 302');
+});
+
+test('BroadcastController.create menolak pilihan ALL (400) dan kelas di luar yang diampu Dosen (403)', async () => {
+  const controller = new BroadcastController({
+    models: {
+      Dosen: {
+        async findOne() {
+          return { nidn: '0415088702', username: 'dosen.pam', namadosen: 'Dosen PAM' };
+        },
+      },
+      MataKuliah: {
+        async findOne() {
+          return { kodemk: 'TI501', namamk: 'PAM', semester: '5', nidn: '0415088702' };
+        },
+      },
+      Krs: {
+        async findAll() {
+          return [{ kelas: 'A' }, { kelas: 'F' }];
+        },
+      },
+    },
+  });
+
+  let allErr = null;
+  await controller.create(
+    {
+      user: { id_user: 'dosen.pam', role: 'DOSEN' },
+      body: { id_mk: 'TI501', kelas: 'ALL', kategori: 'UMUM', judul: 'Judul', isi_pesan: 'Isi pesan' },
+    },
+    createMockResLite(),
+    (e) => { allErr = e; }
+  );
+  assert.equal(allErr.statusCode, 400);
+
+  let outsideClassErr = null;
+  await controller.create(
+    {
+      user: { id_user: 'dosen.pam', role: 'DOSEN' },
+      body: { id_mk: 'TI501', kelas: 'C', kategori: 'UMUM', judul: 'Judul', isi_pesan: 'Isi pesan' },
+    },
+    createMockResLite(),
+    (e) => { outsideClassErr = e; }
+  );
+  assert.equal(outsideClassErr.statusCode, 403);
 });
 
 test('RealtimeHub mengirim event sync ke subscriber SSE dan membersihkan koneksi saat ditutup', () => {

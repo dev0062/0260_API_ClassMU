@@ -106,7 +106,7 @@ function toBroadcastDto(broadcastRow, reactionsByUser = {}) {
     id_mk: String(plain.kodemk),
     kode_mk: mk.kodemk || plain.kodemk || '',
     nama_mk: mk.namamk || plain.nama_mk || '',
-    kelas: plain.kelas || mk.kelas || 'ALL',
+    kelas: plain.kelas || mk.kelas || '',
     id_dosen: String(dosenUserId),
     nama_dosen: namaDosen,
     judul: plain.judul,

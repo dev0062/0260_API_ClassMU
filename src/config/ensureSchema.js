@@ -15,7 +15,7 @@ async function ensureSrsExtensions(sequelize) {
     ALTER TABLE infobroadcast
     ADD COLUMN IF NOT EXISTS attachment_uri TEXT NULL,
     ADD COLUMN IF NOT EXISTS attachment_name VARCHAR(255) NULL,
-    ADD COLUMN IF NOT EXISTS kelas VARCHAR(5) NOT NULL DEFAULT 'ALL';
+    ADD COLUMN IF NOT EXISTS kelas VARCHAR(5);
   `);
 }
 
