@@ -3,23 +3,26 @@ const AppError = require('../utils/AppError');
 const {
   USER_ROLES,
   ALLOWED_CATEGORIES,
+  ALLOWED_REACTIONS,
   resolveActiveSemesterKrsRows,
 } = require('../utils/srsRules');
 const { assertValidBroadcastPayload, normalizePagination } = require('../utils/srsValidators');
 const { toBroadcastDto } = require('../utils/dtoMapper');
+const ReactionStore = require('../utils/reactionStore');
 
 /**
  * Controller Pengumuman Broadcast (7-tabel PostgreSQL):
  * - list() & detail() membaca dari View `v_broadcast_lengkap` & `v_krs_mahasiswa`
- * - create() memanggil Stored Procedure `sp_kirim_broadcast` (memicu Trigger `trg_validate_broadcast_pengampu`)
+ * - create() memanggil Stored Procedure `sp_kirim_broadcast` dengan target `kelas`
  * - update() memicu Trigger `trg_mark_broadcast_edited`
- * - remove() mengizinkan Dosen menghapus broadcast miliknya
+ * - toggleReaction() menyimpan reaksi emoji in-memory (ReactionStore) + SSE real-time tanpa menambah tabel DB
  */
 class BroadcastController {
-  constructor({ models, notificationService = null, realtimeHub = null }) {
+  constructor({ models, notificationService = null, realtimeHub = null, reactionStore = null }) {
     this.models = models;
     this.notificationService = notificationService;
     this.realtimeHub = realtimeHub;
+    this.reactionStore = reactionStore || new ReactionStore();
     this.list = this.list.bind(this);
     this.detail = this.detail.bind(this);
     this.create = this.create.bind(this);
@@ -55,13 +58,31 @@ class BroadcastController {
     ];
   }
 
-  _mapViewRowToDto(row, dosenUsername = null, kelas = '') {
+  _normalizeTargetKelas(rawKelas) {
+    const clean = String(rawKelas || 'ALL').trim().toUpperCase();
+    if (!clean || clean === 'SEMUA' || clean === 'ALL') return 'ALL';
+    if (clean.length > 5) {
+      throw new AppError(400, 'Kelas tujuan maksimal 5 karakter (contoh: A, B, atau ALL).');
+    }
+    return clean;
+  }
+
+  _matchesMahasiswaKelas(broadcastKelas, allowedKelasSet) {
+    const target = String(broadcastKelas || 'ALL').trim().toUpperCase();
+    if (!target || target === 'ALL') return true;
+    if (!allowedKelasSet || allowedKelasSet.size === 0) return false;
+    return allowedKelasSet.has(target);
+  }
+
+  _mapViewRowToDto(row, dosenUsername = null, fallbackKelas = '') {
+    const broadcastId = String(row.broadcastid);
+    const resolvedKelas = row.kelas || fallbackKelas || 'ALL';
     return {
-      id_pengumuman: String(row.broadcastid),
+      id_pengumuman: broadcastId,
       id_mk: String(row.kodemk),
       kode_mk: String(row.kodemk),
       nama_mk: String(row.namamk || ''),
-      kelas: String(kelas || row.kelas || ''),
+      kelas: String(resolvedKelas),
       id_dosen: String(dosenUsername || row.dosen_username || row.nidn || ''),
       nama_dosen: String(row.namadosen || ''),
       judul: row.judul,
@@ -73,7 +94,7 @@ class BroadcastController {
       attachment_name: row.attachment_name || null,
       is_read: false,
       read_at: null,
-      reactions_by_user: {},
+      reactions_by_user: this.reactionStore.getMap(broadcastId),
     };
   }
 
@@ -122,6 +143,16 @@ class BroadcastController {
       kelas: r.kelas || '',
     }));
     return resolveActiveSemesterKrsRows(normalized, requestedSemester || process.env.ACTIVE_SEMESTER);
+  }
+
+  _buildAllowedKelasMap(activeKrs) {
+    const map = new Map();
+    for (const entry of activeKrs) {
+      const key = String(entry.kodemk);
+      if (!map.has(key)) map.set(key, new Set());
+      if (entry.kelas) map.get(key).add(String(entry.kelas).trim().toUpperCase());
+    }
+    return map;
   }
 
   async list(req, res, next) {
@@ -173,13 +204,15 @@ class BroadcastController {
           limit: pagination.limit,
           offset: pagination.offset,
         });
-        return res.json(rows.map((r) => toBroadcastDto(r)));
+        return res.json(
+          rows.map((r) => toBroadcastDto(r, this.reactionStore.getMap(r.broadcastid)))
+        );
       }
 
       if (actor.role === USER_ROLES.MAHASISWA) {
         const activeKrs = await this._getActiveEnrolledKrsForMahasiswa(actor.id_user, req.query?.semester);
-        const enrolledKodeMks = [...new Set(activeKrs.map((entry) => String(entry.kodemk)))];
-        const kelasByKodeMk = new Map(activeKrs.map((entry) => [String(entry.kodemk), entry.kelas || '']));
+        const allowedKelasByMk = this._buildAllowedKelasMap(activeKrs);
+        const enrolledKodeMks = [...allowedKelasByMk.keys()];
 
         if (enrolledKodeMks.length === 0) return res.json([]);
         if (id_mk && !enrolledKodeMks.includes(String(id_mk).trim())) return res.json([]);
@@ -188,7 +221,7 @@ class BroadcastController {
 
         if (this._hasRawQuery()) {
           const clauses = ['v.kodemk IN (:kodeMks)'];
-          const replacements = { kodeMks: targetKodeMks, limit: pagination.limit, offset: pagination.offset };
+          const replacements = { kodeMks: targetKodeMks };
           if (kategori) {
             clauses.push('v.kategori = :kategori');
             replacements.kategori = kategori;
@@ -202,12 +235,15 @@ class BroadcastController {
              FROM v_broadcast_lengkap v
              JOIN dosen d ON d.nidn = v.nidn
              WHERE ${clauses.join(' AND ')}
-             ORDER BY v.created_at DESC
-             LIMIT :limit OFFSET :offset`,
+             ORDER BY v.created_at DESC`,
             { replacements, type: QueryTypes.SELECT }
           );
+          const matchingClass = rows.filter((r) =>
+            this._matchesMahasiswaKelas(r.kelas, allowedKelasByMk.get(String(r.kodemk)))
+          );
+          const sliced = matchingClass.slice(pagination.offset, pagination.offset + pagination.limit);
           return res.json(
-            rows.map((r) => this._mapViewRowToDto(r, r.dosen_username, kelasByKodeMk.get(String(r.kodemk)) || ''))
+            sliced.map((r) => this._mapViewRowToDto(r, r.dosen_username))
           );
         }
 
@@ -219,14 +255,13 @@ class BroadcastController {
           },
           include: this._broadcastIncludes(),
           order: [['created_at', 'DESC']],
-          limit: pagination.limit,
-          offset: pagination.offset,
         });
+        const matchingClass = rows.filter((r) =>
+          this._matchesMahasiswaKelas(r.kelas, allowedKelasByMk.get(String(r.kodemk)))
+        );
+        const sliced = matchingClass.slice(pagination.offset, pagination.offset + pagination.limit);
         return res.json(
-          rows.map((r) => ({
-            ...toBroadcastDto(r),
-            kelas: kelasByKodeMk.get(String(r.kodemk)) || '',
-          }))
+          sliced.map((r) => toBroadcastDto(r, this.reactionStore.getMap(r.broadcastid)))
         );
       }
 
@@ -265,12 +300,12 @@ class BroadcastController {
           include: this._broadcastIncludes(),
         });
         if (!row) throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
-        return res.json(toBroadcastDto(row));
+        return res.json(toBroadcastDto(row, this.reactionStore.getMap(row.broadcastid)));
       }
 
       const activeKrs = await this._getActiveEnrolledKrsForMahasiswa(actor.id_user, req.query?.semester);
-      const enrolledKodeMks = [...new Set(activeKrs.map((entry) => String(entry.kodemk)))];
-      const kelasByKodeMk = new Map(activeKrs.map((entry) => [String(entry.kodemk), entry.kelas || '']));
+      const allowedKelasByMk = this._buildAllowedKelasMap(activeKrs);
+      const enrolledKodeMks = [...allowedKelasByMk.keys()];
       if (enrolledKodeMks.length === 0) throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
 
       if (this._hasRawQuery()) {
@@ -283,18 +318,20 @@ class BroadcastController {
         );
         if (rows.length === 0) throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
         const r = rows[0];
-        return res.json(this._mapViewRowToDto(r, r.dosen_username, kelasByKodeMk.get(String(r.kodemk)) || ''));
+        if (!this._matchesMahasiswaKelas(r.kelas, allowedKelasByMk.get(String(r.kodemk)))) {
+          throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
+        }
+        return res.json(this._mapViewRowToDto(r, r.dosen_username));
       }
 
       const row = await this.models.InfoBroadcast.findOne({
         where: { broadcastid: broadcastId, kodemk: { [Op.in]: enrolledKodeMks } },
         include: this._broadcastIncludes(),
       });
-      if (!row) throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
-      return res.json({
-        ...toBroadcastDto(row),
-        kelas: kelasByKodeMk.get(String(row.kodemk)) || '',
-      });
+      if (!row || !this._matchesMahasiswaKelas(row.kelas, allowedKelasByMk.get(String(row.kodemk)))) {
+        throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
+      }
+      return res.json(toBroadcastDto(row, this.reactionStore.getMap(row.broadcastid)));
     } catch (err) {
       return next(err);
     }
@@ -307,11 +344,12 @@ class BroadcastController {
         throw new AppError(403, 'Hanya Dosen yang dapat mengirim pesan broadcast.');
       }
 
-      const { id_mk, kode_mk, kategori = 'UMUM', judul, isi_pesan } = req.body || {};
+      const { id_mk, kode_mk, kelas = 'ALL', kategori = 'UMUM', judul, isi_pesan } = req.body || {};
       const cleanKodeMk = String(kode_mk || id_mk || '').trim();
       if (!cleanKodeMk) {
         throw new AppError(400, 'Mata kuliah wajib dipilih.');
       }
+      const cleanKelas = this._normalizeTargetKelas(kelas);
       const validated = assertValidBroadcastPayload({ judul, isi_pesan, kategori });
 
       const dosen = await this.models.Dosen.findOne({ where: { username: actor.id_user } });
@@ -329,9 +367,8 @@ class BroadcastController {
       let dto;
 
       if (this._hasRawQuery()) {
-        // Memanggil Stored Procedure sp_kirim_broadcast (memicu Trigger trg_validate_broadcast_pengampu)
         await this.models.sequelize.query(
-          'CALL sp_kirim_broadcast(:nidn, :kodemk, :judul, :isi_pesan, :kategori)',
+          'CALL sp_kirim_broadcast(:nidn, :kodemk, :judul, :isi_pesan, :kategori, :kelas)',
           {
             replacements: {
               nidn: dosen.nidn,
@@ -339,6 +376,7 @@ class BroadcastController {
               judul: validated.judul,
               isi_pesan: validated.isi_pesan,
               kategori: validated.kategori,
+              kelas: cleanKelas,
             },
           }
         );
@@ -368,11 +406,12 @@ class BroadcastController {
            WHERE v.broadcastid = :id LIMIT 1`,
           { replacements: { id: createdId }, type: QueryTypes.SELECT }
         );
-        dto = this._mapViewRowToDto(viewRows[0], dosen.username);
+        dto = this._mapViewRowToDto(viewRows[0], dosen.username, cleanKelas);
       } else {
         const created = await this.models.InfoBroadcast.create({
           nidn: dosen.nidn,
           kodemk: ownedCourse.kodemk,
+          kelas: cleanKelas,
           judul: validated.judul,
           isi_pesan: validated.isi_pesan,
           kategori: validated.kategori,
@@ -381,11 +420,14 @@ class BroadcastController {
           updated_at: null,
         });
 
-        dto = toBroadcastDto({
-          ...created.get({ plain: true }),
-          mataKuliah: ownedCourse.get ? ownedCourse.get({ plain: true }) : ownedCourse,
-          dosen: dosen.get ? dosen.get({ plain: true }) : dosen,
-        });
+        dto = toBroadcastDto(
+          {
+            ...created.get({ plain: true }),
+            mataKuliah: ownedCourse.get ? ownedCourse.get({ plain: true }) : ownedCourse,
+            dosen: dosen.get ? dosen.get({ plain: true }) : dosen,
+          },
+          {}
+        );
       }
 
       if (this.notificationService) {
@@ -406,7 +448,7 @@ class BroadcastController {
         throw new AppError(403, 'Hanya Dosen yang dapat mengedit pesan broadcast.');
       }
 
-      const { id_mk, kode_mk, kategori = 'UMUM', judul, isi_pesan } = req.body || {};
+      const { id_mk, kode_mk, kelas, kategori = 'UMUM', judul, isi_pesan } = req.body || {};
       const nextKodeMk = kode_mk || id_mk ? String(kode_mk || id_mk).trim() : null;
       const validated = assertValidBroadcastPayload({ judul, isi_pesan, kategori });
 
@@ -427,15 +469,19 @@ class BroadcastController {
         }
       }
 
+      const nextKelas = kelas !== undefined
+        ? this._normalizeTargetKelas(kelas)
+        : (existing.kelas || 'ALL');
+
       const attachment = this._resolveAttachmentFromRequest(
         req,
         existing.attachment_uri,
         existing.attachment_name
       );
 
-      // Update memicu Trigger trg_mark_broadcast_edited & trg_validate_broadcast_pengampu di PostgreSQL
       await existing.update({
         ...(nextKodeMk ? { kodemk: nextKodeMk } : {}),
+        kelas: nextKelas,
         kategori: validated.kategori,
         judul: validated.judul,
         isi_pesan: validated.isi_pesan,
@@ -446,7 +492,7 @@ class BroadcastController {
       const refreshed = await this.models.InfoBroadcast.findByPk(existing.broadcastid, {
         include: this._broadcastIncludes(),
       });
-      const dto = toBroadcastDto(refreshed);
+      const dto = toBroadcastDto(refreshed, this.reactionStore.getMap(existing.broadcastid));
       this.realtimeHub?.publish('broadcast_updated', { id_pengumuman: dto.id_pengumuman });
       return res.json(dto);
     } catch (err) {
@@ -470,6 +516,7 @@ class BroadcastController {
       if (!deleted) {
         throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
       }
+      this.reactionStore.clearBroadcast(req.params.id);
       this.realtimeHub?.publish('broadcast_deleted', { id_pengumuman: String(req.params.id) });
 
       return res.status(204).send();
@@ -483,7 +530,6 @@ class BroadcastController {
       if (req.user.role !== USER_ROLES.MAHASISWA) {
         throw new AppError(403, 'Hanya Mahasiswa yang dapat menandai pengumuman sudah dibaca.');
       }
-      // Status baca dikelola secara lokal di Room DB mahasiswa (skema 7 tabel tanpa detail_broadcast).
       return res.status(204).send();
     } catch (err) {
       return next(err);
@@ -492,13 +538,28 @@ class BroadcastController {
 
   async toggleReaction(req, res, next) {
     try {
-      if (req.user.role !== USER_ROLES.MAHASISWA) {
+      const actor = req.user;
+      if (actor.role !== USER_ROLES.MAHASISWA) {
         throw new AppError(403, 'Hanya Mahasiswa yang dapat memberi reaksi pada pengumuman.');
       }
+
+      const emoji = String(req.body?.emoji || '').trim();
+      if (!ALLOWED_REACTIONS.includes(emoji)) {
+        throw new AppError(400, 'Emoji reaksi tidak valid.');
+      }
+
+      const broadcastId = String(req.params.id);
+      const { reaction, reactionsByUser } = this.reactionStore.toggle(
+        broadcastId,
+        actor.id_user,
+        emoji
+      );
+      this.realtimeHub?.publish('reaction_updated', { id_pengumuman: broadcastId });
+
       return res.json({
-        id_pengumuman: String(req.params.id),
-        reaction: null,
-        reactions_by_user: {},
+        id_pengumuman: broadcastId,
+        reaction,
+        reactions_by_user: reactionsByUser,
       });
     } catch (err) {
       return next(err);

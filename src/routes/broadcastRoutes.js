@@ -55,6 +55,14 @@ function createBroadcastRouter({ broadcastController, authenticateToken }) {
     broadcastController.markRead
   );
 
+  // Reaksi emoji 1-pilihan real-time (in-memory ReactionStore + SSE, tanpa tabel tambahan di DB)
+  router.post(
+    '/:id/reaction',
+    authenticateToken,
+    requireRole(USER_ROLES.MAHASISWA),
+    broadcastController.toggleReaction
+  );
+
   return router;
 }
 

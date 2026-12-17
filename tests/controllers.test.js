@@ -216,6 +216,7 @@ test('SRS Active Semester: Mahasiswa otomatis mendapat MK & broadcast semester b
                 kodemk: 'TI501',
                 namamk: 'PAM',
                 semester: '5',
+                kelas: 'B',
                 nidn: '0415088702',
                 namadosen: 'Dosen PAM',
                 dosen_username: 'dosen.pam',

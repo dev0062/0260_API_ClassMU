@@ -8,6 +8,7 @@ const PasswordHasher = require('./utils/PasswordHasher');
 const JwtTokenService = require('./utils/JwtTokenService');
 const ConsoleNotificationService = require('./utils/ConsoleNotificationService');
 const RealtimeHub = require('./utils/realtimeHub');
+const ReactionStore = require('./utils/reactionStore');
 const { createAuthenticateToken } = require('./middleware/authMiddleware');
 const notFoundHandler = require('./middleware/notFoundHandler');
 const errorHandler = require('./middleware/errorHandler');
@@ -33,6 +34,7 @@ function createApp({ sequelize } = {}) {
   const tokenService = new JwtTokenService();
   const notificationService = new ConsoleNotificationService({ models });
   const realtimeHub = new RealtimeHub();
+  const reactionStore = new ReactionStore();
   const authenticateToken = createAuthenticateToken(tokenService);
 
   const controllers = {
@@ -43,7 +45,7 @@ function createApp({ sequelize } = {}) {
     userController: new UserController({ models, passwordHasher, realtimeHub }),
     courseController: new CourseController({ models, realtimeHub }),
     krsController: new KrsController({ models, realtimeHub }),
-    broadcastController: new BroadcastController({ models, notificationService, realtimeHub }),
+    broadcastController: new BroadcastController({ models, notificationService, realtimeHub, reactionStore }),
     uploadController: new UploadController(),
   };
 

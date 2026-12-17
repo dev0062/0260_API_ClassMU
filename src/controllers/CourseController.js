@@ -94,7 +94,27 @@ class CourseController {
           include: this._dosenInclude(),
           order: [['kodemk', 'ASC']],
         });
-        return res.json(rows.map((row) => toCourseDto(row)));
+
+        // Kumpulkan daftar kelas aktif per matkul dari View v_krs_mahasiswa (misal "A,B")
+        const classesByMk = new Map();
+        if (this._hasRawQuery()) {
+          const krsClassRows = await this.models.sequelize.query(
+            'SELECT DISTINCT kodemk, kelas FROM v_krs_mahasiswa WHERE nidn = :nidn ORDER BY kelas ASC',
+            { replacements: { nidn: dosen.nidn }, type: QueryTypes.SELECT }
+          );
+          for (const item of krsClassRows) {
+            const key = String(item.kodemk);
+            if (!classesByMk.has(key)) classesByMk.set(key, []);
+            if (item.kelas) classesByMk.get(key).push(String(item.kelas).trim().toUpperCase());
+          }
+        }
+
+        return res.json(
+          rows.map((row) => {
+            const availableClasses = classesByMk.get(String(row.kodemk)) || [];
+            return toCourseDto(row, availableClasses.join(','));
+          })
+        );
       }
 
       if (actor.role === USER_ROLES.MAHASISWA) {

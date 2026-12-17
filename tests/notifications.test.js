@@ -104,3 +104,28 @@ test('RealtimeHub mengirim event sync ke subscriber SSE dan membersihkan koneksi
   listeners.close();
   assert.equal(hub.listenerCount('sync'), 0);
 });
+
+test('BroadcastController.toggleReaction: menyimpan reaksi in-memory & memancarkan SSE sync', async () => {
+  const published = [];
+  const controller = new BroadcastController({
+    models: {},
+    realtimeHub: {
+      publish(type, meta) {
+        published.push({ type, meta });
+      },
+    },
+  });
+
+  const makeRes = () => ({ statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(p) { this.body = p; return this; } });
+
+  const r1 = makeRes();
+  await controller.toggleReaction({ user: { id_user: 'bagas.ft24', role: 'MAHASISWA' }, params: { id: '3' }, body: { emoji: '👍' } }, r1, () => {});
+  assert.equal(r1.body.reaction, '👍');
+  assert.deepEqual(r1.body.reactions_by_user, { 'bagas.ft24': '👍' });
+  assert.equal(published.length, 1);
+
+  const r2 = makeRes();
+  await controller.toggleReaction({ user: { id_user: 'bagas.ft24', role: 'MAHASISWA' }, params: { id: '3' }, body: { emoji: '👍' } }, r2, () => {});
+  assert.equal(r2.body.reaction, null);
+  assert.deepEqual(r2.body.reactions_by_user, {});
+});

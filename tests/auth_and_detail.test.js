@@ -239,6 +239,7 @@ test('BroadcastController.detail: membaca dari View v_broadcast_lengkap & v_krs_
                 kodemk: 'TI501',
                 namamk: 'PAM',
                 semester: '5',
+                kelas: 'A',
                 nidn: '0415088702',
                 namadosen: 'Dosen PAM',
                 dosen_username: 'dosen.pam',

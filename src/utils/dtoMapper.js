@@ -95,7 +95,7 @@ function toKrsDto(krsRow) {
 /**
  * Memetakan baris `infobroadcast` (+ relasi `dosen`, `mataKuliah`) ke JSON BroadcastDto.
  */
-function toBroadcastDto(broadcastRow) {
+function toBroadcastDto(broadcastRow, reactionsByUser = {}) {
   const plain = typeof broadcastRow.get === 'function' ? broadcastRow.get({ plain: true }) : broadcastRow;
   const dosenUserId = plain.dosen?.username ?? plain.nidn ?? '';
   const namaDosen = plain.dosen?.namadosen || plain.nama_dosen || '';
@@ -106,7 +106,7 @@ function toBroadcastDto(broadcastRow) {
     id_mk: String(plain.kodemk),
     kode_mk: mk.kodemk || plain.kodemk || '',
     nama_mk: mk.namamk || plain.nama_mk || '',
-    kelas: plain.kelas || mk.kelas || '',
+    kelas: plain.kelas || mk.kelas || 'ALL',
     id_dosen: String(dosenUserId),
     nama_dosen: namaDosen,
     judul: plain.judul,
@@ -118,7 +118,7 @@ function toBroadcastDto(broadcastRow) {
     attachment_name: plain.attachment_name || null,
     is_read: false,
     read_at: null,
-    reactions_by_user: {},
+    reactions_by_user: reactionsByUser || {},
   };
 }
 

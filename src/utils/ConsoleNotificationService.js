@@ -62,10 +62,15 @@ class ConsoleNotificationService {
     return this._messaging;
   }
 
-  async _findEnrolledMahasiswaTokens(kodemk) {
+  async _findEnrolledMahasiswaTokens(kodemk, targetKelas = 'ALL') {
     if (!this.models?.Krs || !this.models?.Mahasiswa) return [];
+    const cleanKelas = String(targetKelas || 'ALL').trim().toUpperCase();
+    const where = { kodemk: String(kodemk) };
+    if (cleanKelas && cleanKelas !== 'ALL') {
+      where.kelas = cleanKelas;
+    }
     const krsRows = await this.models.Krs.findAll({
-      where: { kodemk: String(kodemk) },
+      where,
       attributes: ['nim'],
     });
     const nims = krsRows.map((row) => row.nim).filter(Boolean);
@@ -109,7 +114,7 @@ class ConsoleNotificationService {
     if (!messaging) return payload;
 
     try {
-      const tokens = await this._findEnrolledMahasiswaTokens(broadcast.id_mk);
+      const tokens = await this._findEnrolledMahasiswaTokens(broadcast.id_mk, broadcast.kelas);
       if (tokens.length > 0) {
         const result = await messaging.sendEachForMulticast({
           tokens,

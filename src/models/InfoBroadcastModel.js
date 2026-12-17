@@ -17,6 +17,11 @@ module.exports = (sequelize) =>
         type: DataTypes.STRING(10),
         allowNull: false,
       },
+      kelas: {
+        type: DataTypes.STRING(5),
+        allowNull: false,
+        defaultValue: 'ALL',
+      },
       judul: {
         type: DataTypes.STRING(100),
         allowNull: false,
