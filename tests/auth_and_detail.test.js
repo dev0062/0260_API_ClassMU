@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const AuthController = require('../src/controllers/AuthController');
 const BroadcastController = require('../src/controllers/BroadcastController');
 const JwtTokenService = require('../src/utils/JwtTokenService');
+const { createAuthenticateToken } = require('../src/middleware/authMiddleware');
 const { toBroadcastDto } = require('../src/utils/dtoMapper');
 
 function createMockRes() {
@@ -201,6 +202,20 @@ test('AuthController: login by Email UMY (via View v_ringkasan_user), register, 
   const fcmRes = createMockRes();
   await controller.updateFcmToken({ user: { id_user: '20240140260' }, body: { fcm_token: 'token-abc' } }, fcmRes, () => {});
   assert.equal(updatedFcm.values.fcm_token, 'token-abc');
+
+  const clearFcmRes = createMockRes();
+  await controller.clearFcmToken({ user: { id_user: '20240140260' } }, clearFcmRes, () => {});
+  assert.equal(clearFcmRes.statusCode, 204);
+  assert.equal(updatedFcm.values.fcm_token, null);
+
+  // authMiddleware menolak JWT milik akun yang sudah dinonaktifkan Admin
+  const validAccess = loginRes.body.accessToken;
+  activeFlag = false;
+  const guard = createAuthenticateToken(tokenService, { models: fakeModels });
+  let middlewareErr = null;
+  await guard({ headers: { authorization: `Bearer ${validAccess}` } }, {}, (e) => { middlewareErr = e; });
+  assert.equal(middlewareErr.statusCode, 403);
+  activeFlag = true;
 });
 
 test('BroadcastController.detail: membaca dari View v_broadcast_lengkap & v_krs_mahasiswa', async () => {

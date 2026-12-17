@@ -35,7 +35,7 @@ function createApp({ sequelize } = {}) {
   const notificationService = new ConsoleNotificationService({ models });
   const realtimeHub = new RealtimeHub();
   const reactionStore = new ReactionStore();
-  const authenticateToken = createAuthenticateToken(tokenService);
+  const authenticateToken = createAuthenticateToken(tokenService, { models });
 
   const controllers = {
     authenticateToken,

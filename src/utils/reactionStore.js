@@ -36,6 +36,19 @@ class ReactionStore {
     };
   }
 
+  pruneUsers(broadcastId, allowedUsernamesSet) {
+    const entry = this.store.get(String(broadcastId));
+    if (!entry || !(allowedUsernamesSet instanceof Set)) return;
+    for (const username of entry.keys()) {
+      if (!allowedUsernamesSet.has(username)) {
+        entry.delete(username);
+      }
+    }
+    if (entry.size === 0) {
+      this.store.delete(String(broadcastId));
+    }
+  }
+
   clearBroadcast(broadcastId) {
     this.store.delete(String(broadcastId));
   }

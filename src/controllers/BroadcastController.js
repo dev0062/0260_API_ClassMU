@@ -479,6 +479,10 @@ class BroadcastController {
         existing.attachment_name
       );
 
+      const previousKodeMk = String(existing.kodemk);
+      const previousKelas = String(existing.kelas || 'ALL').trim().toUpperCase();
+      const finalKodeMk = nextKodeMk || previousKodeMk;
+
       await existing.update({
         ...(nextKodeMk ? { kodemk: nextKodeMk } : {}),
         kelas: nextKelas,
@@ -488,6 +492,13 @@ class BroadcastController {
         attachment_uri: attachment.attachment_uri,
         attachment_name: attachment.attachment_name,
       });
+
+      if ((finalKodeMk !== previousKodeMk || nextKelas !== previousKelas) && nextKelas !== 'ALL') {
+        const allowedUsernames = await this._findAllowedReactorUsernames(finalKodeMk, nextKelas);
+        if (allowedUsernames) {
+          this.reactionStore.pruneUsers(existing.broadcastid, allowedUsernames);
+        }
+      }
 
       const refreshed = await this.models.InfoBroadcast.findByPk(existing.broadcastid, {
         include: this._broadcastIncludes(),
@@ -536,6 +547,23 @@ class BroadcastController {
     }
   }
 
+  async _findAllowedReactorUsernames(kodemk, targetKelas) {
+    if (!this.models?.Krs?.findAll || !this.models?.Mahasiswa) return null;
+    const where = { kodemk: String(kodemk) };
+    if (targetKelas && targetKelas !== 'ALL') {
+      where.kelas = String(targetKelas).trim().toUpperCase();
+    }
+    const rows = await this.models.Krs.findAll({
+      where,
+      include: [{ model: this.models.Mahasiswa, as: 'mahasiswa', attributes: ['username'], required: false }],
+    });
+    return new Set(
+      rows
+        .map((r) => String(r.mahasiswa?.username || r.nim || ''))
+        .filter(Boolean)
+    );
+  }
+
   async toggleReaction(req, res, next) {
     try {
       const actor = req.user;
@@ -549,6 +577,21 @@ class BroadcastController {
       }
 
       const broadcastId = String(req.params.id);
+      if (this.models?.InfoBroadcast?.findByPk) {
+        const broadcast = await this.models.InfoBroadcast.findByPk(broadcastId);
+        if (!broadcast) {
+          throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
+        }
+        if (this.models?.Mahasiswa?.findOne) {
+          const activeKrs = await this._getActiveEnrolledKrsForMahasiswa(actor.id_user);
+          const allowedKelasByMk = this._buildAllowedKelasMap(activeKrs);
+          const allowedKelas = allowedKelasByMk.get(String(broadcast.kodemk));
+          if (!allowedKelas || !this._matchesMahasiswaKelas(broadcast.kelas, allowedKelas)) {
+            throw new AppError(403, 'Anda tidak terdaftar pada kelas mata kuliah pengumuman ini.');
+          }
+        }
+      }
+
       const { reaction, reactionsByUser } = this.reactionStore.toggle(
         broadcastId,
         actor.id_user,

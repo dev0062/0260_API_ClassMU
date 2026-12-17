@@ -90,16 +90,22 @@ class ConsoleNotificationService {
   async sendCourseBroadcastNotification(broadcast) {
     const title = `[${broadcast.kategori}] ${broadcast.judul}`;
     const body = String(broadcast.isi_pesan || '').slice(0, 140);
+    const cleanKelas = String(broadcast.kelas || 'ALL').trim().toUpperCase() || 'ALL';
+    const topic = cleanKelas === 'ALL'
+      ? `course_${broadcast.id_mk}`
+      : `course_${broadcast.id_mk}_${cleanKelas}`;
+
     const dataPayload = {
       id_pengumuman: String(broadcast.id_pengumuman),
       id_mk: String(broadcast.id_mk),
+      kelas: cleanKelas,
       kategori: String(broadcast.kategori),
       title,
       body,
     };
 
     const payload = {
-      topic: `course_${broadcast.id_mk}`,
+      topic,
       notification: { title, body },
       data: dataPayload,
       dispatched_at: new Date().toISOString(),

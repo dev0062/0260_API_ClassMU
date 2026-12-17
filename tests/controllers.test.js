@@ -174,10 +174,10 @@ test('CRUDS Controllers: User (View & SP), Course, Krs, Broadcast, Upload, & Hea
   assert.equal(healthRes.body.database, 'connected');
 });
 
-test('SRS Active Semester: Mahasiswa otomatis mendapat MK & broadcast semester berjalan terbaru via View', async () => {
+test('SRS Lintas Semester & MKWU: Mahasiswa mendapat seluruh KRS aktif (MKWU sem 1 + sem 5) kecuali disaring semester eksplisit', async () => {
   const mixedViewKrs = [
-    { krsid: 1, nim: '20240140260', namamhs: 'Zain', kodemk: 'TI101', namamk: 'Algoritma', semester: '1', kelas: 'A', nidn: '0415088702', namadosen: 'Dosen A' },
-    { krsid: 2, nim: '20240140260', namamhs: 'Zain', kodemk: 'TI401', namamk: 'Basdat', semester: '4', kelas: 'A', nidn: '0415088702', namadosen: 'Dosen A' },
+    { krsid: 1, nim: '20240140260', namamhs: 'Zain', kodemk: 'MKWU1', namamk: 'Agama', semester: '1', kelas: 'AA', nidn: '0415088702', namadosen: 'Dosen A' },
+    { krsid: 2, nim: '20240140260', namamhs: 'Zain', kodemk: 'TI301', namamk: 'Basdat (Ngulang)', semester: '3', kelas: 'A', nidn: '0415088702', namadosen: 'Dosen A' },
     { krsid: 3, nim: '20240140260', namamhs: 'Zain', kodemk: 'TI501', namamk: 'PAM', semester: '5', kelas: 'B', nidn: '0415088702', namadosen: 'Dosen PAM' },
   ];
 
@@ -197,10 +197,13 @@ test('SRS Active Semester: Mahasiswa otomatis mendapat MK & broadcast semester b
   });
   const courseRes = createMockRes();
   await courseCtrl.list({ user: { id_user: '20240140260', role: 'MAHASISWA' }, query: {} }, courseRes, () => {});
-  assert.equal(courseRes.body.length, 1);
-  assert.equal(courseRes.body[0].id_mk, 'TI501');
-  assert.equal(courseRes.body[0].semester, '5');
-  assert.equal(courseRes.body[0].kelas, 'B');
+  assert.equal(courseRes.body.length, 3);
+  assert.deepEqual(courseRes.body.map((c) => c.id_mk), ['MKWU1', 'TI301', 'TI501']);
+
+  const filteredCourseRes = createMockRes();
+  await courseCtrl.list({ user: { id_user: '20240140260', role: 'MAHASISWA' }, query: { semester: '5' } }, filteredCourseRes, () => {});
+  assert.equal(filteredCourseRes.body.length, 1);
+  assert.equal(filteredCourseRes.body[0].id_mk, 'TI501');
 
   let capturedKodeMks = null;
   const bcCtrl = new BroadcastController({
@@ -241,6 +244,6 @@ test('SRS Active Semester: Mahasiswa otomatis mendapat MK & broadcast semester b
   await bcCtrl.list({ user: { id_user: '20240140260', role: 'MAHASISWA' }, query: {} }, bcRes, () => {});
   assert.equal(bcRes.statusCode, 200);
   assert.equal(bcRes.body.length, 1);
-  assert.deepEqual(capturedKodeMks, ['TI501']);
+  assert.deepEqual(capturedKodeMks, ['MKWU1', 'TI301', 'TI501']);
   assert.equal(bcRes.body[0].kelas, 'B');
 });

@@ -47,31 +47,28 @@ function compareSemesterAsc(a, b) {
 }
 
 /**
- * Menyaring baris KRS Mahasiswa ke periode semester aktif/terbaru sesuai Kamus Data SRS
- * (`krs.semester` = "Periode semester aktif") tanpa menghapus riwayat broadcast lama.
+ * Menyaring baris KRS Mahasiswa.
+ * Secara default mengembalikan seluruh KRS aktif mahasiswa (agar matkul MKWU / mengulang lintas semester
+ * tetap muncul bersama matkul semester reguler), dan menyaring jika `explicitSemester` diberikan
+ * (mendukung daftar dipisah koma seperti "5,1").
  */
 function resolveActiveSemesterKrsRows(krsRows = [], explicitSemester = null) {
   if (!Array.isArray(krsRows) || krsRows.length === 0) return [];
 
-  const withSemester = krsRows.filter((row) => String(row?.semester || '').trim() !== '');
-  if (withSemester.length === 0) return krsRows;
-
   const requested = String(explicitSemester || '').trim();
-  if (requested) {
-    const reqLower = requested.toLowerCase();
-    return withSemester.filter((row) => String(row.semester).trim().toLowerCase() === reqLower);
+  if (!requested) {
+    return krsRows;
   }
 
-  let latestSemester = String(withSemester[0].semester).trim();
-  for (const row of withSemester) {
-    const candidate = String(row.semester).trim();
-    if (compareSemesterAsc(candidate, latestSemester) > 0) {
-      latestSemester = candidate;
-    }
-  }
+  const requestedSet = new Set(
+    requested
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  if (requestedSet.size === 0) return krsRows;
 
-  const targetLower = latestSemester.toLowerCase();
-  return withSemester.filter((row) => String(row.semester).trim().toLowerCase() === targetLower);
+  return krsRows.filter((row) => requestedSet.has(String(row?.semester || '').trim().toLowerCase()));
 }
 
 module.exports = {

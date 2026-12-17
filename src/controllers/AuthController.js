@@ -28,6 +28,7 @@ class AuthController {
     this.refresh = this.refresh.bind(this);
     this.me = this.me.bind(this);
     this.updateFcmToken = this.updateFcmToken.bind(this);
+    this.clearFcmToken = this.clearFcmToken.bind(this);
   }
 
   _hasRawQuery() {
@@ -341,6 +342,21 @@ class AuthController {
       }
 
       return res.json({ message: 'Token FCM berhasil diperbarui.' });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async clearFcmToken(req, res, next) {
+    try {
+      const userRow = await this.models.User.findByPk(req.user.id_user);
+      if (userRow?.status === 'mhs') {
+        await this.models.Mahasiswa.update(
+          { fcm_token: null },
+          { where: { username: userRow.username } }
+        );
+      }
+      return res.status(204).send();
     } catch (err) {
       return next(err);
     }

@@ -129,3 +129,72 @@ test('BroadcastController.toggleReaction: menyimpan reaksi in-memory & memancark
   assert.equal(r2.body.reaction, null);
   assert.deepEqual(r2.body.reactions_by_user, {});
 });
+
+test('ConsoleNotificationService memisahkan topik FCM per kelas agar tidak bocor lintas kelas', async () => {
+  const silentLogger = { info() {}, warn() {}, error() {} };
+  const service = new ConsoleNotificationService({ logger: silentLogger });
+  service._getMessaging = () => null;
+
+  const classAPayload = await service.sendCourseBroadcastNotification({
+    id_pengumuman: '9',
+    id_mk: 'TI501',
+    kelas: 'A',
+    kategori: 'JADWAL',
+    judul: 'Kelas A',
+    isi_pesan: 'Info kelas A',
+  });
+  const allClassPayload = await service.sendCourseBroadcastNotification({
+    id_pengumuman: '10',
+    id_mk: 'TI501',
+    kelas: 'ALL',
+    kategori: 'UMUM',
+    judul: 'Semua Kelas',
+    isi_pesan: 'Info semua kelas',
+  });
+
+  assert.equal(classAPayload.topic, 'course_TI501_A');
+  assert.equal(allClassPayload.topic, 'course_TI501');
+});
+
+test('BroadcastController.toggleReaction menolak broadcast tidak ditemukan (404) & mahasiswa luar kelas (403)', async () => {
+  const controller = new BroadcastController({
+    models: {
+      InfoBroadcast: {
+        async findByPk(id) {
+          if (id === '999') return null;
+          return { broadcastid: 5, kodemk: 'TI501', kelas: 'A' };
+        },
+      },
+      Mahasiswa: {
+        async findOne() {
+          return { nim: '20240140103', username: 'bagas.ft24' };
+        },
+      },
+      Krs: {
+        async findAll() {
+          return [{ kodemk: 'TI501', kelas: 'B' }];
+        },
+      },
+    },
+  });
+
+  let notFoundErr = null;
+  await controller.toggleReaction(
+    { user: { id_user: 'bagas.ft24', role: 'MAHASISWA' }, params: { id: '999' }, body: { emoji: '👍' } },
+    createMockResLite(),
+    (e) => { notFoundErr = e; }
+  );
+  assert.equal(notFoundErr.statusCode, 404);
+
+  let wrongClassErr = null;
+  await controller.toggleReaction(
+    { user: { id_user: 'bagas.ft24', role: 'MAHASISWA' }, params: { id: '5' }, body: { emoji: '👍' } },
+    createMockResLite(),
+    (e) => { wrongClassErr = e; }
+  );
+  assert.equal(wrongClassErr.statusCode, 403);
+});
+
+function createMockResLite() {
+  return { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(p) { this.body = p; return this; } };
+}

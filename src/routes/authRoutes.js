@@ -7,6 +7,7 @@ function createAuthRouter({ authController, authenticateToken }) {
   router.post('/refresh', authController.refresh);
   router.get('/me', authenticateToken, authController.me);
   router.put('/fcm-token', authenticateToken, authController.updateFcmToken);
+  router.delete('/fcm-token', authenticateToken, authController.clearFcmToken);
   return router;
 }
 
