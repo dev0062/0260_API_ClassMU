@@ -15,6 +15,12 @@ const ADMIN_UMY_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@(mail\.)?umy\.ac\.id$/i;
 const DOSEN_UMY_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@mail\.umy\.ac\.id$/i;
 const MHS_UMY_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+\.[A-Za-z]+\d{2}@mail\.umy\.ac\.id$/i;
 const SEMESTER_REGEX = /^([1-9]|1[0-4])$/;
+const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
+
+function isStrongPassword(password) {
+  if (!password || typeof password !== 'string') return false;
+  return STRONG_PASSWORD_REGEX.test(password.trim());
+}
 
 function isValidEmail(email) {
   if (!email || typeof email !== 'string') return false;
@@ -37,8 +43,11 @@ function assertValidRole(role) {
 }
 
 function assertValidPassword(password, label = 'Kata sandi') {
-  if (!password || String(password).trim().length < MIN_PASSWORD_LENGTH) {
-    throw new AppError(400, `${label} minimal ${MIN_PASSWORD_LENGTH} karakter.`);
+  if (!isStrongPassword(password)) {
+    throw new AppError(
+      400,
+      `${label} minimal ${MIN_PASSWORD_LENGTH} karakter dan wajib mengandung huruf besar, huruf kecil, serta angka.`
+    );
   }
 }
 
@@ -134,6 +143,7 @@ module.exports = {
   MAX_PAGE_LIMIT,
   isValidEmail,
   isValidUmyEmailForRole,
+  isStrongPassword,
   assertValidRole,
   assertValidPassword,
   assertUserFieldConstraints,

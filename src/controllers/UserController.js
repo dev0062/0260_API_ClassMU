@@ -216,6 +216,24 @@ class UserController {
             replacements: { username: cleanUsername },
           });
         }
+      } else if (dbStatus === 'mhs' && this._hasRawQuery()) {
+        await this.models.sequelize.query(
+          'CALL sp_tambah_mahasiswa(:username, :pass, :nim, :namamhs, :email)',
+          {
+            replacements: {
+              username: cleanUsername,
+              pass: hashedPass,
+              nim: cleanNomorInduk,
+              namamhs: cleanNama,
+              email: cleanEmail,
+            },
+          }
+        );
+        if (is_active === false) {
+          await this.models.sequelize.query('CALL sp_nonaktifkan_mahasiswa(:nim)', {
+            replacements: { nim: cleanNomorInduk },
+          });
+        }
       } else {
         await this.models.sequelize.transaction(async (transaction) => {
           await this.models.User.create(

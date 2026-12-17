@@ -200,6 +200,19 @@ class AuthController {
             },
           }
         );
+      } else if (dbStatus === 'mhs' && this._hasRawQuery()) {
+        await this.models.sequelize.query(
+          'CALL sp_tambah_mahasiswa(:username, :pass, :nim, :namamhs, :email)',
+          {
+            replacements: {
+              username: cleanUsername,
+              pass: hashedPass,
+              nim: nomorInduk,
+              namamhs: namaLengkap,
+              email: cleanEmail,
+            },
+          }
+        );
       } else {
         await this.models.sequelize.transaction(async (transaction) => {
           await this.models.User.create(

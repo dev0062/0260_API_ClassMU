@@ -16,7 +16,7 @@ const ALLOWED_REACTIONS = Object.freeze(['👍', '❤️', '😂', '😮', '😢
 const MAX_BROADCAST_TITLE_LENGTH = 100;
 const MAX_BROADCAST_BODY_LENGTH = 1000;
 const MAX_ATTACHMENT_SIZE_BYTES = 2 * 1024 * 1024;
-const MIN_PASSWORD_LENGTH = 6;
+const MIN_PASSWORD_LENGTH = 8;
 const DEFAULT_PRODI = '';
 
 function parseSemesterRank(semesterText) {

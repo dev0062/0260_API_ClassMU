@@ -4,7 +4,9 @@ const assert = require('node:assert/strict');
 const { toApiRole, toDbStatus, toUserDto, toCourseDto, toBroadcastDto } = require('../src/utils/dtoMapper');
 const {
   isValidEmail,
+  isStrongPassword,
   assertValidRole,
+  assertValidPassword,
   assertUserFieldConstraints,
   assertValidSemester,
   assertValidBroadcastPayload,
@@ -103,6 +105,13 @@ test('SRS Validators: validasi email UMY, role, semester 1-14, panjang kolom SQL
   assert.equal(assertValidSemester('5'), '5');
   assert.equal(assertValidSemester('14'), '14');
   assert.throws(() => assertValidSemester('15'), (err) => err.statusCode === 400);
+
+  assert.equal(isStrongPassword('Admin12345678'), true);
+  assert.equal(isStrongPassword('password123'), false);
+  assert.equal(isStrongPassword('PASSWORD123'), false);
+  assert.equal(isStrongPassword('Password'), false);
+  assert.equal(isStrongPassword('Pass123'), false);
+  assert.throws(() => assertValidPassword('lemah123'), (err) => err.statusCode === 400);
 
   assert.throws(
     () => assertValidBroadcastPayload({ judul: 'A'.repeat(101), isi_pesan: 'OK', kategori: 'JADWAL' }),
