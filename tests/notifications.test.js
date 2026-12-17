@@ -5,39 +5,51 @@ const ConsoleNotificationService = require('../src/utils/ConsoleNotificationServ
 const BroadcastController = require('../src/controllers/BroadcastController');
 const RealtimeHub = require('../src/utils/realtimeHub');
 
-test('REQ-DSN-4: Pembuatan broadcast melalui BroadcastController memicu notifikasi topik mata kuliah', async () => {
+test('REQ-DSN-4: Pembuatan broadcast melalui BroadcastController memanggil SP sp_kirim_broadcast & memicu FCM', async () => {
   const silentLogger = { info() {}, warn() {}, error() {} };
   const notificationService = new ConsoleNotificationService({ logger: silentLogger });
   notificationService._getMessaging = () => null;
+  const calledSql = [];
 
   const controller = new BroadcastController({
     models: {
+      sequelize: {
+        async query(sql) {
+          calledSql.push(sql);
+          if (sql.includes('SELECT broadcastid')) return [{ broadcastid: 42 }];
+          if (sql.includes('v_broadcast_lengkap')) {
+            return [
+              {
+                broadcastid: 42,
+                kodemk: 'TI501',
+                namamk: 'PAM',
+                semester: '5',
+                nidn: '0415088702',
+                namadosen: 'Dosen PAM',
+                dosen_username: 'dosen.pam',
+                judul: 'Pindah ke Lab 302',
+                isi_pesan: 'Kuliah dimulai jam 08:30 WIB.',
+                kategori: 'RUANGAN',
+                created_at: new Date().toISOString(),
+                updated_at: null,
+              },
+            ];
+          }
+          return [];
+        },
+      },
       Dosen: {
         async findOne() {
-          return {
-            dosenid: 2,
-            userid: 2,
-            namadosen: 'Dosen PAM',
-            get: () => ({ dosenid: 2, userid: 2, namadosen: 'Dosen PAM' }),
-          };
+          return { nidn: '0415088702', username: 'dosen.pam', namadosen: 'Dosen PAM' };
         },
       },
       MataKuliah: {
         async findOne() {
-          return {
-            mkid: 5,
-            kodemk: 'TI501',
-            namamk: 'PAM',
-            kelas: 'A',
-            userid: 2,
-            get: () => ({ mkid: 5, kodemk: 'TI501', namamk: 'PAM', kelas: 'A', userid: 2 }),
-          };
+          return { kodemk: 'TI501', namamk: 'PAM', semester: '5', nidn: '0415088702' };
         },
       },
       InfoBroadcast: {
-        async create(payload) {
-          return { get: () => ({ broadcastid: 42, ...payload }) };
-        },
+        async update() { return [1]; },
       },
     },
     notificationService,
@@ -52,8 +64,8 @@ test('REQ-DSN-4: Pembuatan broadcast melalui BroadcastController memicu notifika
 
   await controller.create(
     {
-      user: { id_user: '2', role: 'DOSEN' },
-      body: { id_mk: '5', kategori: 'RUANGAN', judul: 'Pindah ke Lab 302', isi_pesan: 'Kuliah dimulai jam 08:30 WIB.' },
+      user: { id_user: 'dosen.pam', role: 'DOSEN' },
+      body: { id_mk: 'TI501', kategori: 'RUANGAN', judul: 'Pindah ke Lab 302', isi_pesan: 'Kuliah dimulai jam 08:30 WIB.' },
     },
     res,
     () => {}
@@ -61,8 +73,9 @@ test('REQ-DSN-4: Pembuatan broadcast melalui BroadcastController memicu notifika
 
   assert.equal(res.statusCode, 201);
   assert.equal(res.body.id_pengumuman, '42');
+  assert.ok(calledSql.some((s) => s.includes('CALL sp_kirim_broadcast')));
   assert.equal(notificationService.dispatchedEvents.length, 1);
-  assert.equal(notificationService.dispatchedEvents[0].topic, 'course_5');
+  assert.equal(notificationService.dispatchedEvents[0].topic, 'course_TI501');
   assert.equal(notificationService.dispatchedEvents[0].notification.title, '[RUANGAN] Pindah ke Lab 302');
 });
 
@@ -84,9 +97,9 @@ test('RealtimeHub mengirim event sync ke subscriber SSE dan membersihkan koneksi
   assert.equal(hub.listenerCount('sync'), 1);
   assert.ok(chunks.some((c) => c.includes('event: connected')));
 
-  hub.publish('reaction', { id_pengumuman: '42' });
+  hub.publish('broadcast_created', { id_pengumuman: '42' });
   assert.equal(hub.listenerCount('sync'), 1);
-  assert.ok(chunks.some((c) => c.includes('event: sync') && c.includes('"type":"reaction"')));
+  assert.ok(chunks.some((c) => c.includes('event: sync') && c.includes('"type":"broadcast_created"')));
 
   listeners.close();
   assert.equal(hub.listenerCount('sync'), 0);

@@ -1,7 +1,7 @@
-const { Op } = require('sequelize');
+const { Op, QueryTypes } = require('sequelize');
 const AppError = require('../utils/AppError');
 const { assertValidRole, assertValidPassword, assertUserFieldConstraints } = require('../utils/srsValidators');
-const { toDbStatus, toUserDto } = require('../utils/dtoMapper');
+const { toApiRole, toDbStatus, toUserDto } = require('../utils/dtoMapper');
 
 const PROFILE_INCLUDES = [
   { association: 'adminProfile', required: false },
@@ -10,7 +10,11 @@ const PROFILE_INCLUDES = [
 ];
 
 /**
- * Controller Manajemen User oleh Admin — CRUDS + Status Aktif/Nonaktif + Reset Password (REQ-ADM-1..5).
+ * Controller Manajemen User oleh Admin (REQ-ADM-1..5):
+ * - list() membaca View `v_ringkasan_user`
+ * - create() memanggil Stored Procedure `sp_tambah_dosen` untuk Dosen
+ * - toggleStatus() memanggil `sp_nonaktifkan_mahasiswa` / `sp_nonaktifkan_user` saat menonaktifkan
+ * - remove() memicu Trigger `trg_prevent_delete_mahasiswa` untuk mencegah penghapusan Mahasiswa
  */
 class UserController {
   constructor({ models, passwordHasher, realtimeHub = null }) {
@@ -26,37 +30,64 @@ class UserController {
     this.remove = this.remove.bind(this);
   }
 
-  async _createRoleProfile(dbStatus, { userid, nomorInduk, namaLengkap, email }, transaction) {
+  _hasRawQuery() {
+    return typeof this.models?.sequelize?.query === 'function';
+  }
+
+  _mapSummaryRowToDto(r) {
+    return {
+      id_user: String(r.username),
+      nomor_induk: String(r.nomor_induk || r.username),
+      nama_lengkap: String(r.nama_lengkap || r.username),
+      email: String(r.email || ''),
+      role: toApiRole(r.status),
+      prodi: '',
+      is_active: Boolean(r.is_active),
+      created_at: '',
+      updated_at: '',
+    };
+  }
+
+  async _createRoleProfile(dbStatus, { username, nomorInduk, namaLengkap, email }, transaction) {
     const { Admin, Dosen, Mahasiswa } = this.models;
     if (dbStatus === 'admin') {
-      return Admin.create({ userid, namaadmin: namaLengkap, email }, { transaction });
+      return Admin.create({ nik: nomorInduk, username, namaadmin: namaLengkap, email }, { transaction });
     }
     if (dbStatus === 'dosen') {
-      return Dosen.create({ userid, nidn: nomorInduk, namadosen: namaLengkap, email }, { transaction });
+      return Dosen.create({ nidn: nomorInduk, username, namadosen: namaLengkap, email }, { transaction });
     }
-    return Mahasiswa.create({ userid, nim: nomorInduk, namamhs: namaLengkap, email }, { transaction });
+    return Mahasiswa.create({ nim: nomorInduk, username, namamhs: namaLengkap, email }, { transaction });
   }
 
-  async _deleteRoleProfiles(userid, transaction) {
+  async _deleteRoleProfiles(username, transaction) {
     const { Admin, Dosen, Mahasiswa } = this.models;
-    await Promise.all([
-      Admin.destroy({ where: { userid }, transaction }),
-      Dosen.destroy({ where: { userid }, transaction }),
-      Mahasiswa.destroy({ where: { userid }, transaction }),
-    ]);
+    await Admin.destroy({ where: { username }, transaction });
+    await Dosen.destroy({ where: { username }, transaction });
+    await Mahasiswa.destroy({ where: { username }, transaction });
   }
 
-  async _assertEmailAvailableAcrossTables(cleanEmail, excludeUserId = null) {
+  async _assertEmailAvailableAcrossTables(cleanEmail, excludeUsername = null) {
+    if (this._hasRawQuery()) {
+      const rows = await this.models.sequelize.query(
+        'SELECT username FROM v_ringkasan_user WHERE LOWER(email) = :email',
+        { replacements: { email: cleanEmail }, type: QueryTypes.SELECT }
+      );
+      if (rows.some((r) => String(r.username) !== String(excludeUsername || ''))) {
+        throw new AppError(409, 'Email sudah terdaftar.');
+      }
+      return;
+    }
+
     const { Admin, Dosen, Mahasiswa } = this.models;
     if (!Admin || !Dosen || !Mahasiswa) return;
     const where = {
       email: { [Op.iLike]: cleanEmail },
-      ...(excludeUserId ? { userid: { [Op.ne]: excludeUserId } } : {}),
+      ...(excludeUsername ? { username: { [Op.ne]: excludeUsername } } : {}),
     };
     const [a, d, m] = await Promise.all([
-      Admin.findOne({ where, attributes: ['userid'] }),
-      Dosen.findOne({ where, attributes: ['userid'] }),
-      Mahasiswa.findOne({ where, attributes: ['userid'] }),
+      Admin.findOne({ where, attributes: ['username'] }),
+      Dosen.findOne({ where, attributes: ['username'] }),
+      Mahasiswa.findOne({ where, attributes: ['username'] }),
     ]);
     if (a || d || m) {
       throw new AppError(409, 'Email sudah terdaftar.');
@@ -66,6 +97,38 @@ class UserController {
   async list(req, res, next) {
     try {
       const { search = '', role = null, is_active = null } = req.query || {};
+      const keyword = String(search || '').trim().toLowerCase();
+
+      if (this._hasRawQuery()) {
+        const clauses = [];
+        const replacements = {};
+        if (role) {
+          assertValidRole(role);
+          clauses.push('status = :status');
+          replacements.status = toDbStatus(role);
+        }
+        if (is_active === 'true' || is_active === 'false') {
+          clauses.push('is_active = :isActive');
+          replacements.isActive = is_active === 'true';
+        }
+        const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+        const rows = await this.models.sequelize.query(
+          `SELECT username, status, is_active, nomor_induk, nama_lengkap, email FROM v_ringkasan_user ${whereSql} ORDER BY username ASC`,
+          { replacements, type: QueryTypes.SELECT }
+        );
+        const users = rows
+          .map((r) => this._mapSummaryRowToDto(r))
+          .filter((u) => {
+            if (!keyword) return true;
+            return (
+              u.nama_lengkap.toLowerCase().includes(keyword) ||
+              u.nomor_induk.toLowerCase().includes(keyword) ||
+              u.email.toLowerCase().includes(keyword)
+            );
+          });
+        return res.json(users);
+      }
+
       const where = {};
       if (role) {
         assertValidRole(role);
@@ -78,10 +141,9 @@ class UserController {
       const rows = await this.models.User.findAll({
         where,
         include: PROFILE_INCLUDES,
-        order: [['userid', 'DESC']],
+        order: [['username', 'ASC']],
       });
 
-      const keyword = String(search || '').trim().toLowerCase();
       const users = rows
         .map(toUserDto)
         .filter((u) => {
@@ -101,6 +163,15 @@ class UserController {
 
   async detail(req, res, next) {
     try {
+      if (this._hasRawQuery()) {
+        const rows = await this.models.sequelize.query(
+          'SELECT username, status, is_active, nomor_induk, nama_lengkap, email FROM v_ringkasan_user WHERE username = :username LIMIT 1',
+          { replacements: { username: String(req.params.id) }, type: QueryTypes.SELECT }
+        );
+        if (rows.length === 0) throw new AppError(404, 'Pengguna tidak ditemukan.');
+        return res.json(this._mapSummaryRowToDto(rows[0]));
+      }
+
       const row = await this.models.User.findByPk(req.params.id, { include: PROFILE_INCLUDES });
       if (!row) {
         throw new AppError(404, 'Pengguna tidak ditemukan.');
@@ -113,7 +184,7 @@ class UserController {
 
   async create(req, res, next) {
     try {
-      const { nomor_induk, nama_lengkap, email, password, role, is_active = true } = req.body || {};
+      const { nomor_induk, username, nama_lengkap, email, password, role, is_active = true } = req.body || {};
       if (!nomor_induk || !nama_lengkap || !email || !password || !role) {
         throw new AppError(400, 'Seluruh kolom wajib harus diisi.');
       }
@@ -125,26 +196,46 @@ class UserController {
 
       const dbStatus = toDbStatus(role);
       const hashedPass = await this.passwordHasher.hash(String(password));
+      const cleanUsername = String(username || cleanNomorInduk).trim();
 
-      const createdUserId = await this.models.sequelize.transaction(async (transaction) => {
-        const createdUser = await this.models.User.create(
-          { username: cleanNomorInduk, pass: hashedPass, status: dbStatus, is_active: Boolean(is_active) },
-          { transaction }
-        );
-        await this._createRoleProfile(
-          dbStatus,
+      if (dbStatus === 'dosen' && this._hasRawQuery()) {
+        await this.models.sequelize.query(
+          'CALL sp_tambah_dosen(:username, :pass, :nidn, :namadosen, :email)',
           {
-            userid: createdUser.userid,
-            nomorInduk: cleanNomorInduk,
-            namaLengkap: cleanNama,
-            email: cleanEmail,
-          },
-          transaction
+            replacements: {
+              username: cleanUsername,
+              pass: hashedPass,
+              nidn: cleanNomorInduk,
+              namadosen: cleanNama,
+              email: cleanEmail,
+            },
+          }
         );
-        return createdUser.userid;
-      });
+        if (is_active === false) {
+          await this.models.sequelize.query('CALL sp_nonaktifkan_user(:username)', {
+            replacements: { username: cleanUsername },
+          });
+        }
+      } else {
+        await this.models.sequelize.transaction(async (transaction) => {
+          await this.models.User.create(
+            { username: cleanUsername, pass: hashedPass, status: dbStatus, is_active: Boolean(is_active) },
+            { transaction }
+          );
+          await this._createRoleProfile(
+            dbStatus,
+            {
+              username: cleanUsername,
+              nomorInduk: cleanNomorInduk,
+              namaLengkap: cleanNama,
+              email: cleanEmail,
+            },
+            transaction
+          );
+        });
+      }
 
-      const fullUser = await this.models.User.findByPk(createdUserId, { include: PROFILE_INCLUDES });
+      const fullUser = await this.models.User.findByPk(cleanUsername, { include: PROFILE_INCLUDES });
       const dto = toUserDto(fullUser);
       this.realtimeHub?.publish('users_updated', { id_user: dto.id_user });
       return res.status(201).json(dto);
@@ -155,7 +246,7 @@ class UserController {
 
   async update(req, res, next) {
     try {
-      const { id } = req.params;
+      const targetUsername = req.params.id;
       const actorId = req.user ? req.user.id_user : null;
       const { nomor_induk, nama_lengkap, email, role, is_active } = req.body || {};
 
@@ -166,30 +257,30 @@ class UserController {
       const { nomorInduk: cleanNomorInduk, namaLengkap: cleanNama, email: cleanEmail } =
         assertUserFieldConstraints(role, { nomor_induk, nama_lengkap, email });
 
-      if (actorId && String(actorId) === String(id) && is_active === false) {
+      if (actorId && String(actorId) === String(targetUsername) && is_active === false) {
         throw new AppError(400, 'Admin tidak dapat menonaktifkan akunnya sendiri yang sedang aktif.');
       }
 
-      const existing = await this.models.User.findByPk(id);
+      const existing = await this.models.User.findByPk(targetUsername, { include: PROFILE_INCLUDES });
       if (!existing) {
         throw new AppError(404, 'Pengguna tidak ditemukan.');
       }
 
-      await this._assertEmailAvailableAcrossTables(cleanEmail, existing.userid);
+      await this._assertEmailAvailableAcrossTables(cleanEmail, existing.username);
       const targetStatus = toDbStatus(role);
       const nextActive = is_active === undefined ? existing.is_active : Boolean(is_active);
 
       await this.models.sequelize.transaction(async (transaction) => {
         if (existing.status !== targetStatus) {
-          await this._deleteRoleProfiles(existing.userid, transaction);
+          await this._deleteRoleProfiles(existing.username, transaction);
           await existing.update(
-            { username: cleanNomorInduk, status: targetStatus, is_active: nextActive },
+            { status: targetStatus, is_active: nextActive },
             { transaction }
           );
           await this._createRoleProfile(
             targetStatus,
             {
-              userid: existing.userid,
+              username: existing.username,
               nomorInduk: cleanNomorInduk,
               namaLengkap: cleanNama,
               email: cleanEmail,
@@ -199,26 +290,26 @@ class UserController {
           return;
         }
 
-        await existing.update({ username: cleanNomorInduk, is_active: nextActive }, { transaction });
+        await existing.update({ is_active: nextActive }, { transaction });
         if (targetStatus === 'admin') {
           await this.models.Admin.update(
-            { namaadmin: cleanNama, email: cleanEmail },
-            { where: { userid: existing.userid }, transaction }
+            { nik: cleanNomorInduk, namaadmin: cleanNama, email: cleanEmail },
+            { where: { username: existing.username }, transaction }
           );
         } else if (targetStatus === 'dosen') {
           await this.models.Dosen.update(
             { nidn: cleanNomorInduk, namadosen: cleanNama, email: cleanEmail },
-            { where: { userid: existing.userid }, transaction }
+            { where: { username: existing.username }, transaction }
           );
         } else {
           await this.models.Mahasiswa.update(
             { nim: cleanNomorInduk, namamhs: cleanNama, email: cleanEmail },
-            { where: { userid: existing.userid }, transaction }
+            { where: { username: existing.username }, transaction }
           );
         }
       });
 
-      const updated = await this.models.User.findByPk(existing.userid, { include: PROFILE_INCLUDES });
+      const updated = await this.models.User.findByPk(existing.username, { include: PROFILE_INCLUDES });
       const dto = toUserDto(updated);
       this.realtimeHub?.publish('users_updated', { id_user: dto.id_user });
       return res.json(dto);
@@ -229,9 +320,9 @@ class UserController {
 
   async toggleStatus(req, res, next) {
     try {
-      const targetId = req.params.id;
+      const targetUsername = req.params.id;
       const actorId = req.user ? req.user.id_user : null;
-      const existing = await this.models.User.findByPk(targetId, { include: PROFILE_INCLUDES });
+      const existing = await this.models.User.findByPk(targetUsername, { include: PROFILE_INCLUDES });
       if (!existing) {
         throw new AppError(404, 'Pengguna tidak ditemukan.');
       }
@@ -240,11 +331,25 @@ class UserController {
         ? Boolean(req.body.is_active)
         : !existing.is_active;
 
-      if (actorId && String(actorId) === String(targetId) && !nextActive) {
+      if (actorId && String(actorId) === String(targetUsername) && !nextActive) {
         throw new AppError(400, 'Admin tidak dapat menonaktifkan akunnya sendiri yang sedang aktif.');
       }
 
-      await existing.update({ is_active: nextActive });
+      if (!nextActive && this._hasRawQuery()) {
+        if (existing.status === 'mhs' && existing.mahasiswaProfile?.nim) {
+          await this.models.sequelize.query('CALL sp_nonaktifkan_mahasiswa(:nim)', {
+            replacements: { nim: existing.mahasiswaProfile.nim },
+          });
+        } else {
+          await this.models.sequelize.query('CALL sp_nonaktifkan_user(:username)', {
+            replacements: { username: existing.username },
+          });
+        }
+        existing.is_active = false;
+      } else {
+        await existing.update({ is_active: nextActive });
+      }
+
       const dto = toUserDto(existing);
       this.realtimeHub?.publish('users_updated', { id_user: dto.id_user });
       return res.json(dto);
@@ -261,7 +366,7 @@ class UserController {
       const hashedPass = await this.passwordHasher.hash(String(new_password));
       const [affected] = await this.models.User.update(
         { pass: hashedPass },
-        { where: { userid: req.params.id } }
+        { where: { username: req.params.id } }
       );
       if (!affected) {
         throw new AppError(404, 'Pengguna tidak ditemukan.');
@@ -276,22 +381,23 @@ class UserController {
   async remove(req, res, next) {
     try {
       const actorUserId = req.user.id_user;
-      const targetUserId = req.params.id;
+      const targetUsername = req.params.id;
 
-      if (String(actorUserId) === String(targetUserId)) {
+      if (String(actorUserId) === String(targetUsername)) {
         throw new AppError(400, 'Admin tidak dapat menghapus akunnya sendiri yang sedang aktif.');
       }
 
-      const existing = await this.models.User.findByPk(targetUserId);
+      const existing = await this.models.User.findByPk(targetUsername, { include: PROFILE_INCLUDES });
       if (!existing) {
         throw new AppError(404, 'Pengguna tidak ditemukan.');
       }
 
+      // Untuk Mahasiswa, penghapusan profil memicu Trigger trg_prevent_delete_mahasiswa di PostgreSQL.
       await this.models.sequelize.transaction(async (transaction) => {
-        await this._deleteRoleProfiles(existing.userid, transaction);
-        await this.models.User.destroy({ where: { userid: existing.userid }, transaction });
+        await this._deleteRoleProfiles(existing.username, transaction);
+        await this.models.User.destroy({ where: { username: existing.username }, transaction });
       });
-      this.realtimeHub?.publish('users_updated', { id_user: String(targetUserId) });
+      this.realtimeHub?.publish('users_updated', { id_user: String(targetUsername) });
 
       return res.status(204).send();
     } catch (err) {

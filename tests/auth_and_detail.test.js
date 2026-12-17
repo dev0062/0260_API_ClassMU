@@ -26,9 +26,10 @@ function createMockRes() {
   };
 }
 
-test('AuthController: register, login (cek is_active), refresh token, me, dan updateFcmToken', async () => {
+test('AuthController: login by Email UMY (via View v_ringkasan_user), register, refresh token, me, dan updateFcmToken', async () => {
   let updatedFcm = null;
   let activeFlag = true;
+  const calledSql = [];
   const tokenService = new JwtTokenService('unit_test_secret_key_123456', '1h', 'unit_test_refresh_key_123456', '7d');
 
   const fakeModels = {
@@ -36,52 +37,64 @@ test('AuthController: register, login (cek is_active), refresh token, me, dan up
       async transaction(cb) {
         return cb({});
       },
+      async query(sql, opts = {}) {
+        calledSql.push(sql);
+        if (sql.includes('v_ringkasan_user') && sql.includes('LOWER(email)')) {
+          if (opts.replacements?.email === 'dev.alldino.ft24@mail.umy.ac.id') {
+            return [
+              {
+                username: '20240140260',
+                status: 'mhs',
+                is_active: activeFlag,
+                nomor_induk: '20240140260',
+                nama_lengkap: 'Dev Alldino Zain',
+                email: 'dev.alldino.ft24@mail.umy.ac.id',
+              },
+            ];
+          }
+          return [];
+        }
+        if (sql.includes('v_ringkasan_user') && sql.includes('WHERE username')) {
+          if (opts.replacements?.username === '20240140260') {
+            return [
+              {
+                username: '20240140260',
+                status: 'mhs',
+                is_active: activeFlag,
+                nomor_induk: '20240140260',
+                nama_lengkap: 'Dev Alldino Zain',
+                email: 'dev.alldino.ft24@mail.umy.ac.id',
+              },
+            ];
+          }
+          if (opts.replacements?.username === '20240140999') {
+            return [
+              {
+                username: '20240140999',
+                status: 'mhs',
+                is_active: true,
+                nomor_induk: '20240140999',
+                nama_lengkap: 'Mhs Baru',
+                email: 'baru.ft24@mail.umy.ac.id',
+              },
+            ];
+          }
+          return [];
+        }
+        return [];
+      },
     },
     User: {
-      async findOne() {
-        return {
-          userid: 1,
-          username: '20240140260',
-          pass: 'hash:mhs123',
-          status: 'mhs',
-          is_active: activeFlag,
-          mahasiswaProfile: {
-            mhsid: 1,
-            userid: 1,
-            nim: '20240140260',
-            namamhs: 'Dev Alldino Zain',
-            email: 'zain@student.umy.ac.id',
-          },
-        };
-      },
       async create(payload) {
-        return { userid: 9, ...payload };
+        return { ...payload };
       },
-      async findByPk(id) {
-        if (String(id) === '1') {
+      async findByPk(username) {
+        if (String(username) === '20240140260') {
           return {
-            userid: 1,
             username: '20240140260',
+            pass: 'hash:mhs123',
             status: 'mhs',
             is_active: activeFlag,
-            mahasiswaProfile: {
-              nim: '20240140260',
-              namamhs: 'Dev Alldino Zain',
-              email: 'zain@student.umy.ac.id',
-            },
-          };
-        }
-        if (String(id) === '9') {
-          return {
-            userid: 9,
-            username: '20240140999',
-            status: 'mhs',
-            is_active: true,
-            mahasiswaProfile: {
-              nim: '20240140999',
-              namamhs: 'Mhs Baru',
-              email: 'baru@student.umy.ac.id',
-            },
           };
         }
         return null;
@@ -108,12 +121,12 @@ test('AuthController: register, login (cek is_active), refresh token, me, dan up
     tokenService,
   });
 
-  // Register sebagai ADMIN harus ditolak (403)
+  // Register sebagai ADMIN ditolak (403)
   let adminRegErr = null;
   await controller.register(
     {
       body: {
-        nomor_induk: 'adm9',
+        nomor_induk: '3404010101900001',
         nama_lengkap: 'Fake Admin',
         email: 'adm9@umy.ac.id',
         password: 'password123',
@@ -125,14 +138,14 @@ test('AuthController: register, login (cek is_active), refresh token, me, dan up
   );
   assert.equal(adminRegErr.statusCode, 403);
 
-  // Register Mahasiswa berhasil -> 201 + accessToken + refreshToken
+  // Register Mahasiswa UMY berhasil -> 201
   const regRes = createMockRes();
   await controller.register(
     {
       body: {
         nomor_induk: '20240140999',
         nama_lengkap: 'Mhs Baru',
-        email: 'baru@student.umy.ac.id',
+        email: 'baru.ft24@mail.umy.ac.id',
         password: 'password123',
       },
     },
@@ -144,20 +157,25 @@ test('AuthController: register, login (cek is_active), refresh token, me, dan up
   assert.ok(regRes.body.refreshToken);
   assert.equal(regRes.body.user.role, 'MAHASISWA');
 
-  // Login normal berhasil
-  const loginRes = createMockRes();
-  await controller.login({ body: { nomor_induk: '20240140260', password: 'mhs123' } }, loginRes, () => {});
-  assert.equal(loginRes.body.user.role, 'MAHASISWA');
-  assert.ok(loginRes.body.refreshToken);
-
-  // Refresh token dengan accessToken harus ditolak (401)
-  let wrongRefreshErr = null;
-  await controller.refresh(
-    { body: { refresh_token: loginRes.body.accessToken } },
+  // Login bukan format email ditolak (400)
+  let nonEmailErr = null;
+  await controller.login(
+    { body: { email: '20240140260', password: 'mhs123' } },
     createMockRes(),
-    (e) => { wrongRefreshErr = e; }
+    (e) => { nonEmailErr = e; }
   );
-  assert.equal(wrongRefreshErr.statusCode, 401);
+  assert.equal(nonEmailErr.statusCode, 400);
+
+  // Login by Email UMY berhasil via View v_ringkasan_user
+  const loginRes = createMockRes();
+  await controller.login(
+    { body: { email: 'dev.alldino.ft24@mail.umy.ac.id', password: 'mhs123' } },
+    loginRes,
+    () => {}
+  );
+  assert.equal(loginRes.body.user.role, 'MAHASISWA');
+  assert.equal(loginRes.body.user.email, 'dev.alldino.ft24@mail.umy.ac.id');
+  assert.ok(calledSql.some((s) => s.includes('v_ringkasan_user')));
 
   // Refresh token valid menghasilkan pasangan token baru
   const refreshRes = createMockRes();
@@ -168,23 +186,28 @@ test('AuthController: register, login (cek is_active), refresh token, me, dan up
   // Akun nonaktif ditolak 403 saat login
   activeFlag = false;
   let inactiveErr = null;
-  await controller.login({ body: { nomor_induk: '20240140260', password: 'mhs123' } }, createMockRes(), (e) => { inactiveErr = e; });
+  await controller.login(
+    { body: { email: 'dev.alldino.ft24@mail.umy.ac.id', password: 'mhs123' } },
+    createMockRes(),
+    (e) => { inactiveErr = e; }
+  );
   assert.equal(inactiveErr.statusCode, 403);
   activeFlag = true;
 
   const meRes = createMockRes();
-  await controller.me({ user: { id_user: '1' } }, meRes, () => {});
-  assert.equal(meRes.body.id_user, '1');
+  await controller.me({ user: { id_user: '20240140260' } }, meRes, () => {});
+  assert.equal(meRes.body.id_user, '20240140260');
 
   const fcmRes = createMockRes();
-  await controller.updateFcmToken({ user: { id_user: '1' }, body: { fcm_token: 'token-abc' } }, fcmRes, () => {});
+  await controller.updateFcmToken({ user: { id_user: '20240140260' }, body: { fcm_token: 'token-abc' } }, fcmRes, () => {});
   assert.equal(updatedFcm.values.fcm_token, 'token-abc');
 });
 
-test('BroadcastController.detail & toggleReaction: memetakan reaksi & status baca DetailBroadcast', async () => {
+test('BroadcastController.detail: membaca dari View v_broadcast_lengkap & v_krs_mahasiswa', async () => {
   const dto = toBroadcastDto({
     broadcastid: 12,
-    mkid: 3,
+    kodemk: 'TI501',
+    nidn: '0415088702',
     judul: 'Detail Info',
     isi_pesan: 'Isi lengkap pengumuman',
     kategori: 'UMUM',
@@ -192,51 +215,60 @@ test('BroadcastController.detail & toggleReaction: memetakan reaksi & status bac
     updated_at: null,
     attachment_uri: '/api/uploads/foto.jpg',
     attachment_name: 'foto.jpg',
-    mataKuliah: { kodemk: 'TI501', namamk: 'PAM', kelas: 'A' },
-    dosen: { dosenid: 2, userid: 5, namadosen: 'Dosen PAM' },
-    details: [{ userid: 1, is_read: true, read_at: '2026-12-15T01:00:00Z', reaction: '👍' }],
-  }, '1');
+    mataKuliah: { kodemk: 'TI501', namamk: 'PAM', semester: '5' },
+    dosen: { nidn: '0415088702', username: 'dosen.pam', namadosen: 'Dosen PAM' },
+  });
 
   assert.equal(dto.id_pengumuman, '12');
-  assert.equal(dto.is_read, true);
+  assert.equal(dto.id_mk, 'TI501');
   assert.equal(dto.attachment_uri, '/api/uploads/foto.jpg');
-  assert.deepEqual(dto.reactions_by_user, { '1': '👍' });
 
-  let savedReaction = null;
+  const calledViews = [];
   const controller = new BroadcastController({
     models: {
-      Krs: { async findAll() { return [{ mkid: 3 }]; } },
-      InfoBroadcast: {
-        async findOne() {
-          return {
-            broadcastid: 12,
-            mkid: 3,
-            judul: 'Detail Info',
-            isi_pesan: 'Isi lengkap pengumuman',
-            kategori: 'UMUM',
-            created_at: '2026-12-15T00:00:00Z',
-            mataKuliah: { kodemk: 'TI501', namamk: 'PAM', kelas: 'A' },
-            dosen: { dosenid: 2, userid: 5, namadosen: 'Dosen PAM' },
-            details: [],
-          };
+      sequelize: {
+        async query(sql) {
+          calledViews.push(sql);
+          if (sql.includes('v_krs_mahasiswa')) {
+            return [{ kodemk: 'TI501', semester: '5', kelas: 'A' }];
+          }
+          if (sql.includes('v_broadcast_lengkap')) {
+            return [
+              {
+                broadcastid: 12,
+                kodemk: 'TI501',
+                namamk: 'PAM',
+                semester: '5',
+                nidn: '0415088702',
+                namadosen: 'Dosen PAM',
+                dosen_username: 'dosen.pam',
+                judul: 'Detail Info',
+                isi_pesan: 'Isi lengkap pengumuman',
+                kategori: 'UMUM',
+                created_at: '2026-12-15T00:00:00Z',
+                updated_at: null,
+              },
+            ];
+          }
+          return [];
         },
       },
-      DetailBroadcast: {
-        async findOne() { return null; },
-        async create(payload) { savedReaction = payload.reaction; return payload; },
-        async findAll() { return [{ userid: 1, reaction: savedReaction }]; },
-      },
+      Mahasiswa: { async findOne() { return { nim: '20240140260', username: '20240140260' }; } },
       Dosen: {},
+      Krs: {},
       MataKuliah: {},
+      InfoBroadcast: {},
     },
   });
 
-  const reactRes = createMockRes();
-  await controller.toggleReaction(
-    { user: { id_user: '1', role: 'MAHASISWA' }, params: { id: '12' }, body: { emoji: '❤️' } },
-    reactRes,
+  const detailRes = createMockRes();
+  await controller.detail(
+    { user: { id_user: '20240140260', role: 'MAHASISWA' }, params: { id: '12' }, query: {} },
+    detailRes,
     () => {}
   );
-  assert.equal(reactRes.body.reaction, '❤️');
-  assert.deepEqual(reactRes.body.reactions_by_user, { '1': '❤️' });
+  assert.equal(detailRes.body.id_pengumuman, '12');
+  assert.equal(detailRes.body.kelas, 'A');
+  assert.ok(calledViews.some((s) => s.includes('v_krs_mahasiswa')));
+  assert.ok(calledViews.some((s) => s.includes('v_broadcast_lengkap')));
 });

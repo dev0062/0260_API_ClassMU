@@ -32,11 +32,11 @@ function toUserDto(userRow) {
     plain.mahasiswaProfile ||
     {};
 
-  const nomorInduk = profile.nidn || profile.nim || plain.username || '';
+  const nomorInduk = profile.nik || profile.nidn || profile.nim || plain.username || '';
   const namaLengkap = profile.namaadmin || profile.namadosen || profile.namamhs || plain.username || '';
 
   return {
-    id_user: String(plain.userid),
+    id_user: String(plain.username),
     nomor_induk: String(nomorInduk),
     nama_lengkap: String(namaLengkap),
     email: profile.email || '',
@@ -49,76 +49,64 @@ function toUserDto(userRow) {
 }
 
 /**
- * Memetakan baris `matakuliah` (+ dosenUser/dosenProfile & semester KRS) ke JSON CourseDto.
+ * Memetakan baris `matakuliah` (+ relasi `dosen` & `kelas` KRS) ke JSON CourseDto.
  */
-function toCourseDto(courseRow, semester = '') {
+function toCourseDto(courseRow, kelas = '') {
   const plain = typeof courseRow.get === 'function' ? courseRow.get({ plain: true }) : courseRow;
   const namaDosen =
-    plain.dosenUser?.dosenProfile?.namadosen ||
     plain.dosen?.namadosen ||
+    plain.dosenUser?.dosenProfile?.namadosen ||
     plain.nama_dosen ||
     '';
 
   return {
-    id_mk: String(plain.mkid),
+    id_mk: String(plain.kodemk),
     kode_mk: plain.kodemk || '',
     nama_mk: plain.namamk || '',
-    kelas: plain.kelas || '',
-    id_dosen: String(plain.userid),
+    kelas: kelas || plain.kelas || '',
+    id_dosen: String(plain.dosen?.username || plain.nidn || ''),
     nama_dosen: namaDosen,
     jadwal: '',
     ruang: '',
-    semester: semester || '',
-  };
-}
-
-/**
- * Memetakan baris `krs` (+ relasi `mataKuliah` & `mahasiswaUser`) ke JSON KrsDto.
- */
-function toKrsDto(krsRow) {
-  const plain = typeof krsRow.get === 'function' ? krsRow.get({ plain: true }) : krsRow;
-  const mk = plain.mataKuliah || {};
-  const mhs = plain.mahasiswaUser?.mahasiswaProfile || {};
-  return {
-    id_krs: String(plain.krsid),
-    id_mahasiswa: String(plain.userid),
-    nim: mhs.nim || plain.mahasiswaUser?.username || '',
-    nama_mahasiswa: mhs.namamhs || '',
-    id_mk: String(plain.mkid),
-    kode_mk: mk.kodemk || '',
-    nama_mk: mk.namamk || '',
-    kelas: mk.kelas || '',
     semester: plain.semester || '',
   };
 }
 
 /**
- * Memetakan baris `infobroadcast` (+ relasi `dosen`, `mataKuliah`, `details`) ke JSON BroadcastDto.
+ * Memetakan baris `krs` (+ relasi `mataKuliah` & `mahasiswa`) ke JSON KrsDto.
  */
-function toBroadcastDto(broadcastRow, currentUserId = null) {
+function toKrsDto(krsRow) {
+  const plain = typeof krsRow.get === 'function' ? krsRow.get({ plain: true }) : krsRow;
+  const mk = plain.mataKuliah || {};
+  const mhs = plain.mahasiswa || {};
+  return {
+    id_krs: String(plain.krsid),
+    id_mahasiswa: String(mhs.username || plain.nim || ''),
+    nim: plain.nim || mhs.nim || '',
+    nama_mahasiswa: mhs.namamhs || '',
+    id_mk: String(plain.kodemk),
+    kode_mk: mk.kodemk || plain.kodemk || '',
+    nama_mk: mk.namamk || '',
+    kelas: plain.kelas || '',
+    semester: mk.semester || '',
+  };
+}
+
+/**
+ * Memetakan baris `infobroadcast` (+ relasi `dosen`, `mataKuliah`) ke JSON BroadcastDto.
+ */
+function toBroadcastDto(broadcastRow) {
   const plain = typeof broadcastRow.get === 'function' ? broadcastRow.get({ plain: true }) : broadcastRow;
-  const dosenUserId = plain.dosen?.userid ?? plain.id_dosen ?? '';
+  const dosenUserId = plain.dosen?.username ?? plain.nidn ?? '';
   const namaDosen = plain.dosen?.namadosen || plain.nama_dosen || '';
   const mk = plain.mataKuliah || {};
-  const details = Array.isArray(plain.details) ? plain.details : [];
-
-  const reactionsByUser = {};
-  let myDetail = null;
-  for (const item of details) {
-    if (item.reaction) {
-      reactionsByUser[String(item.userid)] = item.reaction;
-    }
-    if (currentUserId && String(item.userid) === String(currentUserId)) {
-      myDetail = item;
-    }
-  }
 
   return {
     id_pengumuman: String(plain.broadcastid),
-    id_mk: String(plain.mkid),
-    kode_mk: mk.kodemk || plain.kode_mk || '',
+    id_mk: String(plain.kodemk),
+    kode_mk: mk.kodemk || plain.kodemk || '',
     nama_mk: mk.namamk || plain.nama_mk || '',
-    kelas: mk.kelas || plain.kelas || '',
+    kelas: plain.kelas || mk.kelas || '',
     id_dosen: String(dosenUserId),
     nama_dosen: namaDosen,
     judul: plain.judul,
@@ -128,9 +116,9 @@ function toBroadcastDto(broadcastRow, currentUserId = null) {
     updated_at: plain.updated_at || null,
     attachment_uri: plain.attachment_uri || null,
     attachment_name: plain.attachment_name || null,
-    is_read: myDetail ? Boolean(myDetail.is_read) : false,
-    read_at: myDetail?.read_at || null,
-    reactions_by_user: reactionsByUser,
+    is_read: false,
+    read_at: null,
+    reactions_by_user: {},
   };
 }
 

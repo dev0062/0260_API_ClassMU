@@ -6,11 +6,11 @@ const defineMahasiswaModel = require('./MahasiswaModel');
 const defineMataKuliahModel = require('./MataKuliahModel');
 const defineKrsModel = require('./KrsModel');
 const defineInfoBroadcastModel = require('./InfoBroadcastModel');
-const defineDetailBroadcastModel = require('./DetailBroadcastModel');
 
 /**
- * Registrasi 8 Model ORM Sequelize sesuai tabel PostgreSQL + SRS v0.2:
- * users, admin, dosen, mahasiswa, matakuliah, krs, infobroadcast, detail_broadcast.
+ * Registrasi 7 Model ORM Sequelize sesuai tabel PostgreSQL:
+ * users (PK username), admin (PK nik), dosen (PK nidn), mahasiswa (PK nim),
+ * matakuliah (PK kodemk), krs (PK krsid), infobroadcast (PK broadcastid).
  */
 function initModels(sequelize = getSequelizeInstance()) {
   const User = defineUserModel(sequelize);
@@ -20,39 +20,32 @@ function initModels(sequelize = getSequelizeInstance()) {
   const MataKuliah = defineMataKuliahModel(sequelize);
   const Krs = defineKrsModel(sequelize);
   const InfoBroadcast = defineInfoBroadcastModel(sequelize);
-  const DetailBroadcast = defineDetailBroadcastModel(sequelize);
 
   // Relasi 1:1 User -> Profil Role (Admin / Dosen / Mahasiswa)
-  User.hasOne(Admin, { foreignKey: 'userid', as: 'adminProfile' });
-  Admin.belongsTo(User, { foreignKey: 'userid', as: 'user' });
+  User.hasOne(Admin, { foreignKey: 'username', sourceKey: 'username', as: 'adminProfile' });
+  Admin.belongsTo(User, { foreignKey: 'username', targetKey: 'username', as: 'user' });
 
-  User.hasOne(Dosen, { foreignKey: 'userid', as: 'dosenProfile' });
-  Dosen.belongsTo(User, { foreignKey: 'userid', as: 'user' });
+  User.hasOne(Dosen, { foreignKey: 'username', sourceKey: 'username', as: 'dosenProfile' });
+  Dosen.belongsTo(User, { foreignKey: 'username', targetKey: 'username', as: 'user' });
 
-  User.hasOne(Mahasiswa, { foreignKey: 'userid', as: 'mahasiswaProfile' });
-  Mahasiswa.belongsTo(User, { foreignKey: 'userid', as: 'user' });
+  User.hasOne(Mahasiswa, { foreignKey: 'username', sourceKey: 'username', as: 'mahasiswaProfile' });
+  Mahasiswa.belongsTo(User, { foreignKey: 'username', targetKey: 'username', as: 'user' });
 
-  // Relasi User (Dosen) -> MataKuliah
-  User.hasMany(MataKuliah, { foreignKey: 'userid', as: 'mataKuliahDiampu' });
-  MataKuliah.belongsTo(User, { foreignKey: 'userid', as: 'dosenUser' });
+  // Relasi Dosen (nidn) -> MataKuliah
+  Dosen.hasMany(MataKuliah, { foreignKey: 'nidn', sourceKey: 'nidn', as: 'mataKuliahDiampu' });
+  MataKuliah.belongsTo(Dosen, { foreignKey: 'nidn', targetKey: 'nidn', as: 'dosen' });
 
-  // Relasi User (Mahasiswa) <-> MataKuliah melalui KRS
-  User.hasMany(Krs, { foreignKey: 'userid', as: 'krsList' });
-  Krs.belongsTo(User, { foreignKey: 'userid', as: 'mahasiswaUser' });
-  MataKuliah.hasMany(Krs, { foreignKey: 'mkid', as: 'krsEntries' });
-  Krs.belongsTo(MataKuliah, { foreignKey: 'mkid', as: 'mataKuliah' });
+  // Relasi Mahasiswa (nim) <-> MataKuliah (kodemk) melalui KRS
+  Mahasiswa.hasMany(Krs, { foreignKey: 'nim', sourceKey: 'nim', as: 'krsList' });
+  Krs.belongsTo(Mahasiswa, { foreignKey: 'nim', targetKey: 'nim', as: 'mahasiswa' });
+  MataKuliah.hasMany(Krs, { foreignKey: 'kodemk', sourceKey: 'kodemk', as: 'krsEntries' });
+  Krs.belongsTo(MataKuliah, { foreignKey: 'kodemk', targetKey: 'kodemk', as: 'mataKuliah' });
 
   // Relasi Dosen & MataKuliah -> InfoBroadcast
-  Dosen.hasMany(InfoBroadcast, { foreignKey: 'dosenid', as: 'broadcastList' });
-  InfoBroadcast.belongsTo(Dosen, { foreignKey: 'dosenid', as: 'dosen' });
-  MataKuliah.hasMany(InfoBroadcast, { foreignKey: 'mkid', as: 'pengumumanList' });
-  InfoBroadcast.belongsTo(MataKuliah, { foreignKey: 'mkid', as: 'mataKuliah' });
-
-  // Relasi InfoBroadcast & User (Mahasiswa) -> DetailBroadcast (status baca & reaksi emoji)
-  InfoBroadcast.hasMany(DetailBroadcast, { foreignKey: 'broadcastid', as: 'details' });
-  DetailBroadcast.belongsTo(InfoBroadcast, { foreignKey: 'broadcastid', as: 'broadcast' });
-  User.hasMany(DetailBroadcast, { foreignKey: 'userid', as: 'readDetails' });
-  DetailBroadcast.belongsTo(User, { foreignKey: 'userid', as: 'user' });
+  Dosen.hasMany(InfoBroadcast, { foreignKey: 'nidn', sourceKey: 'nidn', as: 'broadcastList' });
+  InfoBroadcast.belongsTo(Dosen, { foreignKey: 'nidn', targetKey: 'nidn', as: 'dosen' });
+  MataKuliah.hasMany(InfoBroadcast, { foreignKey: 'kodemk', sourceKey: 'kodemk', as: 'pengumumanList' });
+  InfoBroadcast.belongsTo(MataKuliah, { foreignKey: 'kodemk', targetKey: 'kodemk', as: 'mataKuliah' });
 
   return {
     sequelize,
@@ -63,7 +56,6 @@ function initModels(sequelize = getSequelizeInstance()) {
     MataKuliah,
     Krs,
     InfoBroadcast,
-    DetailBroadcast,
   };
 }
 

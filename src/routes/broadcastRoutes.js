@@ -47,30 +47,12 @@ function createBroadcastRouter({ broadcastController, authenticateToken }) {
   );
   router.delete('/:id', authenticateToken, requireRole(USER_ROLES.DOSEN), broadcastController.remove);
 
-  // Pencatatan status baca & reaksi emoji 1-pilihan (SRS v0.2)
+  // Penanda status baca (no-op API; status baca disimpan lokal di Room DB sesuai skema 7 tabel)
   router.post(
     '/:id/read',
     authenticateToken,
     requireRole(USER_ROLES.MAHASISWA),
     broadcastController.markRead
-  );
-  router.get(
-    '/:id/reactions',
-    authenticateToken,
-    requireRole(USER_ROLES.MAHASISWA, USER_ROLES.DOSEN),
-    broadcastController.listReactions
-  );
-  router.post(
-    '/:id/reaction',
-    authenticateToken,
-    requireRole(USER_ROLES.MAHASISWA),
-    broadcastController.toggleReaction
-  );
-  router.delete(
-    '/:id/reaction',
-    authenticateToken,
-    requireRole(USER_ROLES.MAHASISWA),
-    broadcastController.removeReaction
   );
 
   return router;

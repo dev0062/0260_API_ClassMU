@@ -28,28 +28,39 @@ function createMockRes() {
   };
 }
 
-test('CRUDS Controllers: User, Course, Krs, Broadcast, Upload, & Health terhubung ke Sequelize Models', async () => {
+test('CRUDS Controllers: User (View & SP), Course, Krs, Broadcast, Upload, & Health', async () => {
+  const executedSql = [];
   const userCtrl = new UserController({
     models: {
-      User: {
-        async findAll() {
-          return [
-            {
-              userid: 1,
-              username: '20240140260',
-              status: 'mhs',
-              is_active: true,
-              mahasiswaProfile: { nim: '20240140260', namamhs: 'Zain', email: 'zain@student.umy.ac.id' },
-            },
-          ];
+      sequelize: {
+        async query(sql) {
+          executedSql.push(sql);
+          if (sql.includes('v_ringkasan_user')) {
+            return [
+              {
+                username: '20240140260',
+                status: 'mhs',
+                is_active: true,
+                nomor_induk: '20240140260',
+                nama_lengkap: 'Zain',
+                email: 'dev.alldino.ft24@mail.umy.ac.id',
+              },
+            ];
+          }
+          return [];
         },
-        async findByPk(id) {
+      },
+      User: {
+        async findByPk(username) {
           return {
-            userid: Number(id),
-            username: '20240140260',
+            username: String(username),
             status: 'mhs',
             is_active: true,
-            mahasiswaProfile: { nim: '20240140260', namamhs: 'Zain', email: 'zain@student.umy.ac.id' },
+            mahasiswaProfile: {
+              nim: '20240140260',
+              namamhs: 'Zain',
+              email: 'dev.alldino.ft24@mail.umy.ac.id',
+            },
             async update(vals) { Object.assign(this, vals); },
           };
         },
@@ -61,54 +72,69 @@ test('CRUDS Controllers: User, Course, Krs, Broadcast, Upload, & Health terhubun
   const listRes = createMockRes();
   await userCtrl.list({ query: { search: 'zain', role: 'MAHASISWA' } }, listRes, () => {});
   assert.equal(listRes.body.length, 1);
+  assert.ok(executedSql.some((s) => s.includes('v_ringkasan_user')));
 
+  // Nonaktifkan mahasiswa memanggil SP sp_nonaktifkan_mahasiswa
   const toggleRes = createMockRes();
-  await userCtrl.toggleStatus({ user: { id_user: '99' }, params: { id: '1' }, body: { is_active: false } }, toggleRes, () => {});
+  await userCtrl.toggleStatus(
+    { user: { id_user: 'admin.tu' }, params: { id: '20240140260' }, body: { is_active: false } },
+    toggleRes,
+    () => {}
+  );
   assert.equal(toggleRes.body.is_active, false);
+  assert.ok(executedSql.some((s) => s.includes('sp_nonaktifkan_mahasiswa')));
 
   let selfDeactivateErr = null;
-  await userCtrl.toggleStatus({ user: { id_user: '1' }, params: { id: '1' }, body: { is_active: false } }, createMockRes(), (e) => { selfDeactivateErr = e; });
+  await userCtrl.toggleStatus(
+    { user: { id_user: '20240140260' }, params: { id: '20240140260' }, body: { is_active: false } },
+    createMockRes(),
+    (e) => { selfDeactivateErr = e; }
+  );
   assert.equal(selfDeactivateErr.statusCode, 400);
 
-  // CourseController CRUDS
+  // CourseController CRUDS (PK kodemk, FK nidn, semester 1-14)
   const courseCtrl = new CourseController({
     models: {
-      User: { async findOne() { return { userid: 2, status: 'dosen' }; } },
-      Dosen: {},
+      Dosen: { async findOne() { return { nidn: '0415088702', username: 'dosen.pam', namadosen: 'Dosen PAM' }; } },
+      Mahasiswa: {},
       Krs: {},
       MataKuliah: {
         async findAll() {
-          return [{ mkid: 1, kodemk: 'TI501', namamk: 'PAM', kelas: 'A', userid: 2, dosenUser: { dosenProfile: { namadosen: 'Dosen PAM' } } }];
+          return [{ kodemk: 'TI501', namamk: 'PAM', semester: '5', nidn: '0415088702', dosen: { username: 'dosen.pam', namadosen: 'Dosen PAM' } }];
         },
-        async create(payload) { return { mkid: 7, ...payload }; },
-        async findByPk(id) {
-          return { mkid: Number(id), kodemk: 'TI502', namamk: 'Web Service', kelas: 'A', userid: 2, dosenUser: { dosenProfile: { namadosen: 'Dosen PAM' } } };
+        async create(payload) { return { ...payload }; },
+        async findByPk(kode) {
+          return { kodemk: String(kode), namamk: 'Web Service', semester: '5', nidn: '0415088702', dosen: { username: 'dosen.pam', namadosen: 'Dosen PAM' } };
         },
         async destroy() { return 1; },
       },
     },
   });
   const courseCreateRes = createMockRes();
-  await courseCtrl.create({ body: { kode_mk: 'TI502', nama_mk: 'Web Service', kelas: 'A', id_dosen: '2' } }, courseCreateRes, () => {});
+  await courseCtrl.create(
+    { body: { kode_mk: 'TI502', nama_mk: 'Web Service', semester: '5', id_dosen: '0415088702' } },
+    courseCreateRes,
+    () => {}
+  );
   assert.equal(courseCreateRes.statusCode, 201);
   assert.equal(courseCreateRes.body.kode_mk, 'TI502');
+  assert.equal(courseCreateRes.body.semester, '5');
 
-  // KrsController CRUDS
+  // KrsController CRUDS (nim, kodemk, kelas)
   const krsCtrl = new KrsController({
     models: {
-      User: { async findOne() { return { userid: 3, status: 'mhs' }; } },
-      Mahasiswa: {},
-      MataKuliah: { async findByPk() { return { mkid: 1, kodemk: 'TI501', namamk: 'PAM', kelas: 'A' }; } },
+      Mahasiswa: { async findOne() { return { nim: '20240140260', username: '20240140260', namamhs: 'Zain' }; } },
+      MataKuliah: { async findByPk() { return { kodemk: 'TI501', namamk: 'PAM', semester: '5' }; } },
       Krs: {
         async create(payload) { return { krsid: 11, ...payload }; },
         async findByPk(id) {
           return {
             krsid: Number(id),
-            userid: 3,
-            mkid: 1,
-            semester: '2026/2027 Ganjil',
-            mataKuliah: { kodemk: 'TI501', namamk: 'PAM', kelas: 'A' },
-            mahasiswaUser: { username: '20240140260', mahasiswaProfile: { nim: '20240140260', namamhs: 'Zain' } },
+            nim: '20240140260',
+            kodemk: 'TI501',
+            kelas: 'A',
+            mataKuliah: { kodemk: 'TI501', namamk: 'PAM', semester: '5' },
+            mahasiswa: { nim: '20240140260', username: '20240140260', namamhs: 'Zain' },
           };
         },
       },
@@ -116,32 +142,18 @@ test('CRUDS Controllers: User, Course, Krs, Broadcast, Upload, & Health terhubun
   });
   const krsCreateRes = createMockRes();
   await krsCtrl.create(
-    { user: { id_user: '3', role: 'MAHASISWA' }, body: { id_mk: '1', semester: '2026/2027 Ganjil' } },
+    { user: { id_user: '20240140260', role: 'MAHASISWA' }, body: { id_mk: 'TI501', kelas: 'A' } },
     krsCreateRes,
     () => {}
   );
   assert.equal(krsCreateRes.statusCode, 201);
   assert.equal(krsCreateRes.body.kode_mk, 'TI501');
+  assert.equal(krsCreateRes.body.kelas, 'A');
 
-  // Broadcast markRead
-  const bcCtrl = new BroadcastController({
-    models: {
-      InfoBroadcast: {
-        async findOne({ where }) {
-          return where.mkid ? { broadcastid: 5 } : null;
-        },
-      },
-      DetailBroadcast: {
-        async findOne() { return null; },
-        async create() {},
-      },
-      Dosen: {},
-      MataKuliah: {},
-      Krs: { async findAll() { return [{ mkid: 3 }]; } },
-    },
-  });
+  // Broadcast markRead -> 204
+  const bcCtrl = new BroadcastController({ models: {} });
   const readRes = createMockRes();
-  await bcCtrl.markRead({ user: { id_user: '1', role: 'MAHASISWA' }, params: { id: '5' } }, readRes, () => {});
+  await bcCtrl.markRead({ user: { id_user: '20240140260', role: 'MAHASISWA' }, params: { id: '5' } }, readRes, () => {});
   assert.equal(readRes.statusCode, 204);
 
   // UploadController
@@ -162,70 +174,72 @@ test('CRUDS Controllers: User, Course, Krs, Broadcast, Upload, & Health terhubun
   assert.equal(healthRes.body.database, 'connected');
 });
 
-test('SRS Active Semester: Mahasiswa otomatis mendapat MK & broadcast semester berjalan terbaru', async () => {
-  const mixedKrsRows = [
-    {
-      mkid: 10,
-      semester: '2024/2025 Ganjil',
-      mataKuliah: { mkid: 10, kodemk: 'TI101', namamk: 'Algoritma', kelas: 'A', userid: 2 },
-    },
-    {
-      mkid: 20,
-      semester: '2025/2026 Genap',
-      mataKuliah: { mkid: 20, kodemk: 'TI401', namamk: 'Basdat', kelas: 'A', userid: 2 },
-    },
-    {
-      mkid: 30,
-      semester: '2026/2027 Ganjil',
-      mataKuliah: { mkid: 30, kodemk: 'TI501', namamk: 'PAM', kelas: 'A', userid: 2 },
-    },
+test('SRS Active Semester: Mahasiswa otomatis mendapat MK & broadcast semester berjalan terbaru via View', async () => {
+  const mixedViewKrs = [
+    { krsid: 1, nim: '20240140260', namamhs: 'Zain', kodemk: 'TI101', namamk: 'Algoritma', semester: '1', kelas: 'A', nidn: '0415088702', namadosen: 'Dosen A' },
+    { krsid: 2, nim: '20240140260', namamhs: 'Zain', kodemk: 'TI401', namamk: 'Basdat', semester: '4', kelas: 'A', nidn: '0415088702', namadosen: 'Dosen A' },
+    { krsid: 3, nim: '20240140260', namamhs: 'Zain', kodemk: 'TI501', namamk: 'PAM', semester: '5', kelas: 'B', nidn: '0415088702', namadosen: 'Dosen PAM' },
   ];
 
   const courseCtrl = new CourseController({
     models: {
-      User: {},
+      sequelize: {
+        async query(sql) {
+          if (sql.includes('v_krs_mahasiswa')) return mixedViewKrs;
+          return [];
+        },
+      },
+      Mahasiswa: { async findOne() { return { nim: '20240140260', username: '20240140260' }; } },
       Dosen: {},
       MataKuliah: {},
-      Krs: { async findAll() { return mixedKrsRows; } },
+      Krs: {},
     },
   });
   const courseRes = createMockRes();
-  await courseCtrl.list({ user: { id_user: '3', role: 'MAHASISWA' }, query: {} }, courseRes, () => {});
+  await courseCtrl.list({ user: { id_user: '20240140260', role: 'MAHASISWA' }, query: {} }, courseRes, () => {});
   assert.equal(courseRes.body.length, 1);
-  assert.equal(courseRes.body[0].id_mk, '30');
-  assert.equal(courseRes.body[0].semester, '2026/2027 Ganjil');
+  assert.equal(courseRes.body[0].id_mk, 'TI501');
+  assert.equal(courseRes.body[0].semester, '5');
+  assert.equal(courseRes.body[0].kelas, 'B');
 
-  let capturedWhere = null;
+  let capturedKodeMks = null;
   const bcCtrl = new BroadcastController({
     models: {
-      Krs: { async findAll() { return mixedKrsRows.map(({ mkid, semester }) => ({ mkid, semester })); } },
-      InfoBroadcast: {
-        async findAll({ where }) {
-          capturedWhere = where;
-          return [
-            {
-              broadcastid: 77,
-              mkid: 30,
-              judul: 'Info PAM',
-              isi_pesan: 'Jadwal tetap',
-              kategori: 'JADWAL',
-              created_at: new Date(),
-              mataKuliah: { mkid: 30, kodemk: 'TI501', namamk: 'PAM', kelas: 'A' },
-              dosen: { dosenid: 2, userid: 2, namadosen: 'Dosen PAM' },
-              details: [],
-            },
-          ];
+      sequelize: {
+        async query(sql, opts = {}) {
+          if (sql.includes('v_krs_mahasiswa')) return mixedViewKrs;
+          if (sql.includes('v_broadcast_lengkap')) {
+            capturedKodeMks = opts.replacements?.kodeMks;
+            return [
+              {
+                broadcastid: 77,
+                kodemk: 'TI501',
+                namamk: 'PAM',
+                semester: '5',
+                nidn: '0415088702',
+                namadosen: 'Dosen PAM',
+                dosen_username: 'dosen.pam',
+                judul: 'Info PAM',
+                isi_pesan: 'Jadwal tetap',
+                kategori: 'JADWAL',
+                created_at: new Date().toISOString(),
+              },
+            ];
+          }
+          return [];
         },
       },
-      DetailBroadcast: {},
+      Mahasiswa: { async findOne() { return { nim: '20240140260', username: '20240140260' }; } },
+      InfoBroadcast: {},
       Dosen: {},
       MataKuliah: {},
+      Krs: {},
     },
   });
   const bcRes = createMockRes();
-  await bcCtrl.list({ user: { id_user: '3', role: 'MAHASISWA' }, query: {} }, bcRes, () => {});
+  await bcCtrl.list({ user: { id_user: '20240140260', role: 'MAHASISWA' }, query: {} }, bcRes, () => {});
   assert.equal(bcRes.statusCode, 200);
   assert.equal(bcRes.body.length, 1);
-  const inSym = Object.getOwnPropertySymbols(capturedWhere.mkid)[0];
-  assert.deepEqual(capturedWhere.mkid[inSym], [30]);
+  assert.deepEqual(capturedKodeMks, ['TI501']);
+  assert.equal(bcRes.body[0].kelas, 'B');
 });

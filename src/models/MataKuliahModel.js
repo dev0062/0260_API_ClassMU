@@ -1,32 +1,24 @@
 const { DataTypes } = require('sequelize');
 
-/**
- * Model ORM Sequelize untuk tabel `matakuliah` (PostgreSQL).
- */
-function defineMataKuliahModel(sequelize) {
-  return sequelize.define(
+module.exports = (sequelize) =>
+  sequelize.define(
     'MataKuliah',
     {
-      mkid: {
-        type: DataTypes.INTEGER,
-        primaryKey: true,
-        autoIncrement: true,
-      },
       kodemk: {
-        type: DataTypes.STRING(20),
+        type: DataTypes.STRING(10),
+        primaryKey: true,
         allowNull: false,
-        unique: true,
       },
       namamk: {
         type: DataTypes.STRING(50),
         allowNull: false,
       },
-      kelas: {
-        type: DataTypes.STRING(2),
+      nidn: {
+        type: DataTypes.STRING(10),
         allowNull: false,
       },
-      userid: {
-        type: DataTypes.INTEGER,
+      semester: {
+        type: DataTypes.STRING(2),
         allowNull: false,
       },
     },
@@ -35,6 +27,3 @@ function defineMataKuliahModel(sequelize) {
       timestamps: false,
     }
   );
-}
-
-module.exports = defineMataKuliahModel;

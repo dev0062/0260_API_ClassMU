@@ -11,10 +11,23 @@ const {
 const DEFAULT_PAGE_LIMIT = 20;
 const MAX_PAGE_LIMIT = 20;
 const SQL_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+const ADMIN_UMY_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@(mail\.)?umy\.ac\.id$/i;
+const DOSEN_UMY_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@mail\.umy\.ac\.id$/i;
+const MHS_UMY_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+\.[A-Za-z]+\d{2}@mail\.umy\.ac\.id$/i;
+const SEMESTER_REGEX = /^([1-9]|1[0-4])$/;
 
 function isValidEmail(email) {
   if (!email || typeof email !== 'string') return false;
   return SQL_EMAIL_REGEX.test(email.trim());
+}
+
+function isValidUmyEmailForRole(role, email) {
+  if (!email || typeof email !== 'string') return false;
+  const clean = email.trim();
+  if (role === USER_ROLES.ADMIN) return ADMIN_UMY_EMAIL_REGEX.test(clean);
+  if (role === USER_ROLES.DOSEN) return DOSEN_UMY_EMAIL_REGEX.test(clean);
+  if (role === USER_ROLES.MAHASISWA) return MHS_UMY_EMAIL_REGEX.test(clean);
+  return isValidEmail(clean);
 }
 
 function assertValidRole(role) {
@@ -30,11 +43,10 @@ function assertValidPassword(password, label = 'Kata sandi') {
 }
 
 /**
- * Validasi panjang kolom sesuai definisi tabel PostgreSQL:
- * - users.username: maks 50
- * - admin: namaadmin maks 100, email maks 100
- * - dosen: nidn maks 20, namadosen maks 50, email maks 50
- * - mahasiswa: nim maks 20, namamhs maks 50, email maks 50
+ * Validasi panjang kolom dan aturan email UMY sesuai PostgreSQL ClassMU:
+ * - admin: nik maks 16, namaadmin maks 50, email maks 50 (@umy.ac.id / @mail.umy.ac.id)
+ * - dosen: nidn maks 10, namadosen maks 50, email maks 50 (@mail.umy.ac.id)
+ * - mahasiswa: nim maks 11, namamhs maks 50, email maks 50 (nama.prodi24@mail.umy.ac.id)
  */
 function assertUserFieldConstraints(role, { nomor_induk, nama_lengkap, email }) {
   const idStr = String(nomor_induk || '').trim();
@@ -47,16 +59,28 @@ function assertUserFieldConstraints(role, { nomor_induk, nama_lengkap, email }) 
   if (!isValidEmail(emailStr)) {
     throw new AppError(400, 'Format email tidak valid.');
   }
+  if (nameStr.length > 50) {
+    throw new AppError(400, 'Nama lengkap maksimal 50 karakter.');
+  }
+  if (emailStr.length > 50) {
+    throw new AppError(400, 'Email maksimal 50 karakter.');
+  }
 
   if (role === USER_ROLES.ADMIN) {
-    if (idStr.length > 50) throw new AppError(400, 'Username Admin maksimal 50 karakter.');
-    if (nameStr.length > 100) throw new AppError(400, 'Nama Admin maksimal 100 karakter.');
-    if (emailStr.length > 100) throw new AppError(400, 'Email Admin maksimal 100 karakter.');
+    if (idStr.length > 16) throw new AppError(400, 'NIK Admin maksimal 16 karakter.');
+    if (!ADMIN_UMY_EMAIL_REGEX.test(emailStr)) {
+      throw new AppError(400, 'Email Admin harus menggunakan domain @umy.ac.id atau @mail.umy.ac.id.');
+    }
+  } else if (role === USER_ROLES.DOSEN) {
+    if (idStr.length > 10) throw new AppError(400, 'NIDN maksimal 10 karakter.');
+    if (!DOSEN_UMY_EMAIL_REGEX.test(emailStr)) {
+      throw new AppError(400, 'Email Dosen harus menggunakan domain @mail.umy.ac.id.');
+    }
   } else {
-    const idLabel = role === USER_ROLES.DOSEN ? 'NIDN' : 'NIM';
-    if (idStr.length > 20) throw new AppError(400, `${idLabel} maksimal 20 karakter.`);
-    if (nameStr.length > 50) throw new AppError(400, 'Nama lengkap maksimal 50 karakter.');
-    if (emailStr.length > 50) throw new AppError(400, 'Email maksimal 50 karakter.');
+    if (idStr.length > 11) throw new AppError(400, 'NIM maksimal 11 karakter.');
+    if (!MHS_UMY_EMAIL_REGEX.test(emailStr)) {
+      throw new AppError(400, 'Email Mahasiswa harus berformat UMY (contoh: nama.ft24@mail.umy.ac.id).');
+    }
   }
 
   return {
@@ -64,6 +88,14 @@ function assertUserFieldConstraints(role, { nomor_induk, nama_lengkap, email }) 
     namaLengkap: nameStr,
     email: emailStr,
   };
+}
+
+function assertValidSemester(semester) {
+  const clean = String(semester || '').trim();
+  if (!SEMESTER_REGEX.test(clean)) {
+    throw new AppError(400, 'Semester harus berupa angka 1 sampai 14.');
+  }
+  return clean;
 }
 
 function assertValidBroadcastPayload({ judul, isi_pesan, kategori = 'UMUM' }) {
@@ -101,9 +133,11 @@ module.exports = {
   DEFAULT_PAGE_LIMIT,
   MAX_PAGE_LIMIT,
   isValidEmail,
+  isValidUmyEmailForRole,
   assertValidRole,
   assertValidPassword,
   assertUserFieldConstraints,
+  assertValidSemester,
   assertValidBroadcastPayload,
   normalizePagination,
 };

@@ -1,10 +1,7 @@
 const { DataTypes } = require('sequelize');
 
-/**
- * Model ORM Sequelize untuk tabel `infobroadcast` (PostgreSQL, mendukung lampiran gambar opsional SRS v0.2).
- */
-function defineInfoBroadcastModel(sequelize) {
-  return sequelize.define(
+module.exports = (sequelize) =>
+  sequelize.define(
     'InfoBroadcast',
     {
       broadcastid: {
@@ -12,12 +9,12 @@ function defineInfoBroadcastModel(sequelize) {
         primaryKey: true,
         autoIncrement: true,
       },
-      dosenid: {
-        type: DataTypes.INTEGER,
+      nidn: {
+        type: DataTypes.STRING(10),
         allowNull: false,
       },
-      mkid: {
-        type: DataTypes.INTEGER,
+      kodemk: {
+        type: DataTypes.STRING(10),
         allowNull: false,
       },
       judul: {
@@ -58,6 +55,3 @@ function defineInfoBroadcastModel(sequelize) {
       timestamps: false,
     }
   );
-}
-
-module.exports = defineInfoBroadcastModel;

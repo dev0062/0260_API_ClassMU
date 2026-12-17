@@ -62,17 +62,17 @@ class ConsoleNotificationService {
     return this._messaging;
   }
 
-  async _findEnrolledMahasiswaTokens(mkid) {
+  async _findEnrolledMahasiswaTokens(kodemk) {
     if (!this.models?.Krs || !this.models?.Mahasiswa) return [];
     const krsRows = await this.models.Krs.findAll({
-      where: { mkid: Number(mkid) },
-      attributes: ['userid'],
+      where: { kodemk: String(kodemk) },
+      attributes: ['nim'],
     });
-    const userIds = krsRows.map((row) => row.userid);
-    if (userIds.length === 0) return [];
+    const nims = krsRows.map((row) => row.nim).filter(Boolean);
+    if (nims.length === 0) return [];
 
     const mhsRows = await this.models.Mahasiswa.findAll({
-      where: { userid: userIds },
+      where: { nim: nims },
       attributes: ['fcm_token'],
     });
     return [...new Set(

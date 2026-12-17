@@ -1,10 +1,11 @@
-const { Op } = require('sequelize');
+const { QueryTypes } = require('sequelize');
 const AppError = require('../utils/AppError');
 const { USER_ROLES } = require('../utils/srsRules');
 const { toKrsDto } = require('../utils/dtoMapper');
 
 /**
- * Controller KRS Mahasiswa (CRUDS lengkap: Admin kelola semua KRS; Mahasiswa lihat/kelola KRS miliknya).
+ * Controller KRS Mahasiswa (PK: krsid, FK: nim -> mahasiswa, kodemk -> matakuliah, kelas).
+ * Operasi baca memanfaatkan View `v_krs_mahasiswa`.
  */
 class KrsController {
   constructor({ models, realtimeHub = null }) {
@@ -17,45 +18,103 @@ class KrsController {
     this.remove = this.remove.bind(this);
   }
 
+  _hasRawQuery() {
+    return typeof this.models?.sequelize?.query === 'function';
+  }
+
   _krsIncludes() {
-    const { MataKuliah, User, Mahasiswa } = this.models;
+    const { MataKuliah, Mahasiswa } = this.models;
     return [
-      { model: MataKuliah, as: 'mataKuliah', attributes: ['mkid', 'kodemk', 'namamk', 'kelas', 'userid'], required: true },
-      {
-        model: User,
-        as: 'mahasiswaUser',
-        attributes: ['userid', 'username'],
-        include: [{ model: Mahasiswa, as: 'mahasiswaProfile', attributes: ['nim', 'namamhs'], required: false }],
-        required: false,
-      },
+      { model: MataKuliah, as: 'mataKuliah', attributes: ['kodemk', 'namamk', 'semester', 'nidn'], required: true },
+      { model: Mahasiswa, as: 'mahasiswa', attributes: ['nim', 'username', 'namamhs'], required: false },
     ];
+  }
+
+  async _resolveMahasiswaByActorOrParam(actor, idMahasiswa, nimParam) {
+    const { Mahasiswa } = this.models;
+    if (actor.role === USER_ROLES.MAHASISWA) {
+      return Mahasiswa.findOne({ where: { username: actor.id_user } });
+    }
+    const key = String(nimParam || idMahasiswa || '').trim();
+    if (!key) return null;
+    const byNim = await Mahasiswa.findOne({ where: { nim: key } });
+    if (byNim) return byNim;
+    return Mahasiswa.findOne({ where: { username: key } });
   }
 
   async list(req, res, next) {
     try {
       const actor = req.user;
-      const { search = '', semester = '', id_mk = null, id_mahasiswa = null } = req.query || {};
-      const where = {};
+      const { search = '', kelas = '', id_mk = null, nim = null } = req.query || {};
+      const keyword = String(search || '').trim().toLowerCase();
 
-      if (semester && String(semester).trim()) {
-        where.semester = { [Op.iLike]: `%${String(semester).trim()}%` };
+      if (this._hasRawQuery()) {
+        const clauses = [];
+        const replacements = {};
+        if (kelas && String(kelas).trim()) {
+          clauses.push('LOWER(kelas) = LOWER(:kelas)');
+          replacements.kelas = String(kelas).trim();
+        }
+        if (id_mk) {
+          clauses.push('kodemk = :kodemk');
+          replacements.kodemk = String(id_mk).trim();
+        }
+        if (actor.role === USER_ROLES.MAHASISWA) {
+          const mhs = await this.models.Mahasiswa.findOne({ where: { username: actor.id_user } });
+          if (!mhs) return res.json([]);
+          clauses.push('nim = :nim');
+          replacements.nim = mhs.nim;
+        } else if (actor.role === USER_ROLES.DOSEN) {
+          const dosen = await this.models.Dosen.findOne({ where: { username: actor.id_user } });
+          if (!dosen) return res.json([]);
+          clauses.push('nidn = :nidn');
+          replacements.nidn = dosen.nidn;
+        } else if (nim) {
+          clauses.push('nim = :nim');
+          replacements.nim = String(nim).trim();
+        }
+
+        const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+        const rows = await this.models.sequelize.query(
+          `SELECT krsid, nim, namamhs, kodemk, namamk, semester, kelas, nidn, namadosen
+           FROM v_krs_mahasiswa ${whereSql} ORDER BY krsid DESC`,
+          { replacements, type: QueryTypes.SELECT }
+        );
+        const mapped = rows
+          .map((row) => ({
+            id_krs: String(row.krsid),
+            id_mahasiswa: String(row.nim),
+            nim: String(row.nim),
+            nama_mahasiswa: String(row.namamhs || ''),
+            id_mk: String(row.kodemk),
+            kode_mk: String(row.kodemk),
+            nama_mk: String(row.namamk || ''),
+            kelas: String(row.kelas || ''),
+            semester: String(row.semester || ''),
+          }))
+          .filter((item) => {
+            if (!keyword) return true;
+            return (
+              item.kode_mk.toLowerCase().includes(keyword) ||
+              item.nama_mk.toLowerCase().includes(keyword) ||
+              item.nim.toLowerCase().includes(keyword) ||
+              item.nama_mahasiswa.toLowerCase().includes(keyword) ||
+              item.kelas.toLowerCase().includes(keyword)
+            );
+          });
+        return res.json(mapped);
       }
-      if (id_mk) {
-        where.mkid = Number(id_mk);
-      }
+
+      const where = {};
+      if (kelas && String(kelas).trim()) where.kelas = String(kelas).trim().toUpperCase();
+      if (id_mk) where.kodemk = String(id_mk).trim();
 
       if (actor.role === USER_ROLES.MAHASISWA) {
-        where.userid = actor.id_user;
-      } else if (actor.role === USER_ROLES.DOSEN) {
-        const taught = await this.models.MataKuliah.findAll({
-          where: { userid: actor.id_user },
-          attributes: ['mkid'],
-        });
-        const taughtIds = taught.map((m) => m.mkid);
-        if (taughtIds.length === 0) return res.json([]);
-        where.mkid = id_mk && taughtIds.includes(Number(id_mk)) ? Number(id_mk) : { [Op.in]: taughtIds };
-      } else if (id_mahasiswa) {
-        where.userid = Number(id_mahasiswa);
+        const mhs = await this.models.Mahasiswa.findOne({ where: { username: actor.id_user } });
+        if (!mhs) return res.json([]);
+        where.nim = mhs.nim;
+      } else if (nim) {
+        where.nim = String(nim).trim();
       }
 
       const rows = await this.models.Krs.findAll({
@@ -64,15 +123,13 @@ class KrsController {
         order: [['krsid', 'DESC']],
       });
 
-      const keyword = String(search || '').trim().toLowerCase();
       const mapped = rows.map(toKrsDto).filter((item) => {
         if (!keyword) return true;
         return (
           item.kode_mk.toLowerCase().includes(keyword) ||
           item.nama_mk.toLowerCase().includes(keyword) ||
           item.nim.toLowerCase().includes(keyword) ||
-          item.nama_mahasiswa.toLowerCase().includes(keyword) ||
-          item.semester.toLowerCase().includes(keyword)
+          item.nama_mahasiswa.toLowerCase().includes(keyword)
         );
       });
 
@@ -88,7 +145,7 @@ class KrsController {
       if (!row) {
         throw new AppError(404, 'Data KRS tidak ditemukan.');
       }
-      if (req.user.role === USER_ROLES.MAHASISWA && String(row.userid) !== String(req.user.id_user)) {
+      if (req.user.role === USER_ROLES.MAHASISWA && String(row.mahasiswa?.username) !== String(req.user.id_user)) {
         throw new AppError(403, 'Anda tidak memiliki akses ke data KRS mahasiswa lain.');
       }
       return res.json(toKrsDto(row));
@@ -100,28 +157,28 @@ class KrsController {
   async create(req, res, next) {
     try {
       const actor = req.user;
-      const { id_mahasiswa, id_mk, semester } = req.body || {};
-      const targetUserId = actor.role === USER_ROLES.MAHASISWA ? Number(actor.id_user) : Number(id_mahasiswa);
-      const cleanSemester = String(semester || '').trim();
+      const { id_mahasiswa, nim, id_mk, kode_mk, kelas } = req.body || {};
+      const cleanKodeMk = String(kode_mk || id_mk || '').trim();
+      const cleanKelas = String(kelas || '').trim().toUpperCase();
 
-      if (!targetUserId || !id_mk || !cleanSemester) {
-        throw new AppError(400, 'Mahasiswa, mata kuliah, dan semester wajib diisi.');
+      if (!cleanKodeMk || !cleanKelas) {
+        throw new AppError(400, 'Mahasiswa, mata kuliah, dan kelas wajib diisi.');
       }
-      if (cleanSemester.length > 20) {
-        throw new AppError(400, 'Semester maksimal 20 karakter.');
+      if (cleanKelas.length > 2) {
+        throw new AppError(400, 'Kelas maksimal 2 karakter (contoh: A, B).');
       }
 
-      const [mhsUser, course] = await Promise.all([
-        this.models.User.findOne({ where: { userid: targetUserId, status: 'mhs' } }),
-        this.models.MataKuliah.findByPk(Number(id_mk)),
+      const [mhs, course] = await Promise.all([
+        this._resolveMahasiswaByActorOrParam(actor, id_mahasiswa, nim),
+        this.models.MataKuliah.findByPk(cleanKodeMk),
       ]);
-      if (!mhsUser) throw new AppError(400, 'UserID KRS harus merupakan akun berstatus Mahasiswa.');
+      if (!mhs) throw new AppError(400, 'Mahasiswa KRS tidak ditemukan.');
       if (!course) throw new AppError(404, 'Mata kuliah tidak ditemukan.');
 
       const created = await this.models.Krs.create({
-        userid: targetUserId,
-        mkid: course.mkid,
-        semester: cleanSemester,
+        nim: mhs.nim,
+        kodemk: course.kodemk,
+        kelas: cleanKelas,
       });
       const full = await this.models.Krs.findByPk(created.krsid, { include: this._krsIncludes() });
       this.realtimeHub?.publish('krs', { action: 'create', id_krs: String(created.krsid) });
@@ -133,27 +190,29 @@ class KrsController {
 
   async update(req, res, next) {
     try {
-      const existing = await this.models.Krs.findByPk(req.params.id);
+      const existing = await this.models.Krs.findByPk(req.params.id, { include: this._krsIncludes() });
       if (!existing) {
         throw new AppError(404, 'Data KRS tidak ditemukan.');
       }
-      if (req.user.role === USER_ROLES.MAHASISWA && String(existing.userid) !== String(req.user.id_user)) {
+      if (req.user.role === USER_ROLES.MAHASISWA && String(existing.mahasiswa?.username) !== String(req.user.id_user)) {
         throw new AppError(403, 'Anda tidak dapat mengubah KRS mahasiswa lain.');
       }
 
-      const nextMkId = req.body?.id_mk ? Number(req.body.id_mk) : existing.mkid;
-      const nextSemester = req.body?.semester !== undefined
-        ? String(req.body.semester).trim()
-        : existing.semester;
+      const nextKodeMk = req.body?.kode_mk || req.body?.id_mk
+        ? String(req.body.kode_mk || req.body.id_mk).trim()
+        : existing.kodemk;
+      const nextKelas = req.body?.kelas !== undefined
+        ? String(req.body.kelas).trim().toUpperCase()
+        : existing.kelas;
 
-      if (!nextSemester || nextSemester.length > 20) {
-        throw new AppError(400, 'Semester wajib diisi (maksimal 20 karakter).');
+      if (!nextKelas || nextKelas.length > 2) {
+        throw new AppError(400, 'Kelas wajib diisi (maksimal 2 karakter).');
       }
 
-      const course = await this.models.MataKuliah.findByPk(nextMkId);
+      const course = await this.models.MataKuliah.findByPk(nextKodeMk);
       if (!course) throw new AppError(404, 'Mata kuliah tidak ditemukan.');
 
-      await existing.update({ mkid: nextMkId, semester: nextSemester });
+      await existing.update({ kodemk: nextKodeMk, kelas: nextKelas });
       const updated = await this.models.Krs.findByPk(existing.krsid, { include: this._krsIncludes() });
       this.realtimeHub?.publish('krs', { action: 'update', id_krs: String(existing.krsid) });
       return res.json(toKrsDto(updated));
@@ -164,11 +223,11 @@ class KrsController {
 
   async remove(req, res, next) {
     try {
-      const existing = await this.models.Krs.findByPk(req.params.id);
+      const existing = await this.models.Krs.findByPk(req.params.id, { include: this._krsIncludes() });
       if (!existing) {
         throw new AppError(404, 'Data KRS tidak ditemukan.');
       }
-      if (req.user.role === USER_ROLES.MAHASISWA && String(existing.userid) !== String(req.user.id_user)) {
+      if (req.user.role === USER_ROLES.MAHASISWA && String(existing.mahasiswa?.username) !== String(req.user.id_user)) {
         throw new AppError(403, 'Anda tidak dapat menghapus KRS mahasiswa lain.');
       }
 

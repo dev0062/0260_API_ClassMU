@@ -1,28 +1,25 @@
 const { DataTypes } = require('sequelize');
 
-/**
- * Model ORM Sequelize untuk tabel `admin` (PostgreSQL).
- */
-function defineAdminModel(sequelize) {
-  return sequelize.define(
+module.exports = (sequelize) =>
+  sequelize.define(
     'Admin',
     {
-      adminid: {
-        type: DataTypes.INTEGER,
+      nik: {
+        type: DataTypes.STRING(16),
         primaryKey: true,
-        autoIncrement: true,
+        allowNull: false,
       },
-      userid: {
-        type: DataTypes.INTEGER,
+      username: {
+        type: DataTypes.STRING(50),
         allowNull: false,
         unique: true,
       },
       namaadmin: {
-        type: DataTypes.STRING(100),
+        type: DataTypes.STRING(50),
         allowNull: false,
       },
       email: {
-        type: DataTypes.STRING(100),
+        type: DataTypes.STRING(50),
         allowNull: false,
         unique: true,
       },
@@ -32,6 +29,3 @@ function defineAdminModel(sequelize) {
       timestamps: false,
     }
   );
-}
-
-module.exports = defineAdminModel;

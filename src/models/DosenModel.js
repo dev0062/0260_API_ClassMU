@@ -1,24 +1,16 @@
 const { DataTypes } = require('sequelize');
 
-/**
- * Model ORM Sequelize untuk tabel `dosen` (PostgreSQL).
- */
-function defineDosenModel(sequelize) {
-  return sequelize.define(
+module.exports = (sequelize) =>
+  sequelize.define(
     'Dosen',
     {
-      dosenid: {
-        type: DataTypes.INTEGER,
-        primaryKey: true,
-        autoIncrement: true,
-      },
-      userid: {
-        type: DataTypes.INTEGER,
-        allowNull: false,
-        unique: true,
-      },
       nidn: {
-        type: DataTypes.STRING(20),
+        type: DataTypes.STRING(10),
+        primaryKey: true,
+        allowNull: false,
+      },
+      username: {
+        type: DataTypes.STRING(50),
         allowNull: false,
         unique: true,
       },
@@ -37,6 +29,3 @@ function defineDosenModel(sequelize) {
       timestamps: false,
     }
   );
-}
-
-module.exports = defineDosenModel;

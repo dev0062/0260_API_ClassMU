@@ -20,13 +20,13 @@ test('Sequelize ORM Models: inisialisasi 7 tabel PostgreSQL & asosiasi relasiona
   assert.equal(models.MataKuliah.getTableName(), 'matakuliah');
   assert.equal(models.Krs.getTableName(), 'krs');
   assert.equal(models.InfoBroadcast.getTableName(), 'infobroadcast');
-  assert.equal(models.DetailBroadcast.getTableName(), 'detail_broadcast');
 
   assert.ok(models.User.associations.adminProfile);
   assert.ok(models.User.associations.dosenProfile);
   assert.ok(models.User.associations.mahasiswaProfile);
-  assert.ok(models.MataKuliah.associations.dosenUser);
+  assert.ok(models.MataKuliah.associations.dosen);
   assert.ok(models.Krs.associations.mataKuliah);
+  assert.ok(models.Krs.associations.mahasiswa);
   assert.ok(models.InfoBroadcast.associations.dosen);
   assert.ok(models.InfoBroadcast.associations.mataKuliah);
 });

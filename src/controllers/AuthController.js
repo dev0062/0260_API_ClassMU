@@ -1,8 +1,12 @@
-const { Op } = require('sequelize');
+const { Op, QueryTypes } = require('sequelize');
 const AppError = require('../utils/AppError');
 const { USER_ROLES } = require('../utils/srsRules');
-const { assertValidPassword, assertUserFieldConstraints } = require('../utils/srsValidators');
-const { toDbStatus, toUserDto } = require('../utils/dtoMapper');
+const {
+  isValidEmail,
+  assertValidPassword,
+  assertUserFieldConstraints,
+} = require('../utils/srsValidators');
+const { toApiRole, toDbStatus, toUserDto } = require('../utils/dtoMapper');
 
 const PROFILE_INCLUDES = [
   { association: 'adminProfile', required: false },
@@ -11,7 +15,8 @@ const PROFILE_INCLUDES = [
 ];
 
 /**
- * Controller Autentikasi: Register, Login, Refresh Token, Profil Aktif, & Token FCM.
+ * Controller Autentikasi: Login by Email UMY (via View v_ringkasan_user),
+ * Register (memakai sp_tambah_dosen untuk Dosen), Refresh Token, Profil Aktif, & Token FCM.
  */
 class AuthController {
   constructor({ models, passwordHasher, tokenService }) {
@@ -25,36 +30,106 @@ class AuthController {
     this.updateFcmToken = this.updateFcmToken.bind(this);
   }
 
-  async _findUserByIdentifier(identifier) {
-    const clean = String(identifier || '').trim();
+  _hasRawQuery() {
+    return typeof this.models?.sequelize?.query === 'function';
+  }
+
+  async _findUserByEmail(email) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
     const { User, Admin, Dosen, Mahasiswa } = this.models;
 
-    const byUsername = await User.findOne({
-      where: { username: { [Op.iLike]: clean } },
-      include: PROFILE_INCLUDES,
-    });
-    if (byUsername) return byUsername;
+    if (this._hasRawQuery()) {
+      const summaryRows = await this.models.sequelize.query(
+        'SELECT username, status, is_active, nomor_induk, nama_lengkap, email FROM v_ringkasan_user WHERE LOWER(email) = :email LIMIT 1',
+        { replacements: { email: cleanEmail }, type: QueryTypes.SELECT }
+      );
+      if (summaryRows.length === 0) return null;
+      const summary = summaryRows[0];
+      const userAuth = await User.findByPk(summary.username);
+      if (!userAuth) return null;
+
+      return {
+        username: summary.username,
+        pass: userAuth.pass,
+        status: summary.status,
+        is_active: summary.is_active,
+        dto: {
+          id_user: String(summary.username),
+          nomor_induk: String(summary.nomor_induk || summary.username),
+          nama_lengkap: String(summary.nama_lengkap || summary.username),
+          email: String(summary.email || ''),
+          role: toApiRole(summary.status),
+          prodi: '',
+          is_active: Boolean(summary.is_active),
+          created_at: '',
+          updated_at: '',
+        },
+      };
+    }
 
     const [adminRow, dosenRow, mhsRow] = await Promise.all([
-      Admin.findOne({ where: { email: { [Op.iLike]: clean } }, attributes: ['userid'] }),
-      Dosen.findOne({ where: { email: { [Op.iLike]: clean } }, attributes: ['userid'] }),
-      Mahasiswa.findOne({ where: { email: { [Op.iLike]: clean } }, attributes: ['userid'] }),
+      Admin?.findOne ? Admin.findOne({ where: { email: { [Op.iLike]: cleanEmail } }, attributes: ['username'] }) : null,
+      Dosen?.findOne ? Dosen.findOne({ where: { email: { [Op.iLike]: cleanEmail } }, attributes: ['username'] }) : null,
+      Mahasiswa?.findOne ? Mahasiswa.findOne({ where: { email: { [Op.iLike]: cleanEmail } }, attributes: ['username'] }) : null,
     ]);
 
-    const matchedUserId = adminRow?.userid || dosenRow?.userid || mhsRow?.userid;
-    if (!matchedUserId) return null;
+    const matchedUsername = adminRow?.username || dosenRow?.username || mhsRow?.username;
+    if (!matchedUsername) return null;
 
-    return User.findByPk(matchedUserId, { include: PROFILE_INCLUDES });
+    const userRow = await User.findByPk(matchedUsername, { include: PROFILE_INCLUDES });
+    if (!userRow) return null;
+    return {
+      username: userRow.username,
+      pass: userRow.pass,
+      status: userRow.status,
+      is_active: userRow.is_active,
+      dto: toUserDto(userRow),
+    };
+  }
+
+  async _findUserDtoByUsername(username) {
+    if (this._hasRawQuery()) {
+      const rows = await this.models.sequelize.query(
+        'SELECT username, status, is_active, nomor_induk, nama_lengkap, email FROM v_ringkasan_user WHERE username = :username LIMIT 1',
+        { replacements: { username: String(username) }, type: QueryTypes.SELECT }
+      );
+      if (rows.length === 0) return null;
+      const r = rows[0];
+      return {
+        id_user: String(r.username),
+        nomor_induk: String(r.nomor_induk || r.username),
+        nama_lengkap: String(r.nama_lengkap || r.username),
+        email: String(r.email || ''),
+        role: toApiRole(r.status),
+        prodi: '',
+        is_active: Boolean(r.is_active),
+        created_at: '',
+        updated_at: '',
+      };
+    }
+    const row = await this.models.User.findByPk(username, { include: PROFILE_INCLUDES });
+    return row ? toUserDto(row) : null;
   }
 
   async _assertEmailAvailable(cleanEmail) {
+    if (this._hasRawQuery()) {
+      const existing = await this.models.sequelize.query(
+        'SELECT username FROM v_ringkasan_user WHERE LOWER(email) = :email LIMIT 1',
+        { replacements: { email: cleanEmail }, type: QueryTypes.SELECT }
+      );
+      if (existing.length > 0) {
+        throw new AppError(409, 'Email sudah terdaftar.');
+      }
+      return;
+    }
+
     const { Admin, Dosen, Mahasiswa } = this.models;
     if (!Admin || !Dosen || !Mahasiswa) return;
     const where = { email: { [Op.iLike]: cleanEmail } };
     const [a, d, m] = await Promise.all([
-      Admin.findOne({ where, attributes: ['userid'] }),
-      Dosen.findOne({ where, attributes: ['userid'] }),
-      Mahasiswa.findOne({ where, attributes: ['userid'] }),
+      Admin.findOne({ where, attributes: ['username'] }),
+      Dosen.findOne({ where, attributes: ['username'] }),
+      Mahasiswa.findOne({ where, attributes: ['username'] }),
     ]);
     if (a || d || m) {
       throw new AppError(409, 'Email sudah terdaftar.');
@@ -65,6 +140,7 @@ class AuthController {
     const payload = {
       id_user: user.id_user,
       nomor_induk: user.nomor_induk,
+      email: user.email,
       role: user.role,
       nama_lengkap: user.nama_lengkap,
     };
@@ -109,28 +185,43 @@ class AuthController {
 
       const dbStatus = toDbStatus(targetRole);
       const hashedPass = await this.passwordHasher.hash(String(password));
+      const cleanUsername = String(username || nomorInduk).trim();
 
-      const createdUserId = await this.models.sequelize.transaction(async (transaction) => {
-        const createdUser = await this.models.User.create(
-          { username: nomorInduk, pass: hashedPass, status: dbStatus, is_active: true },
-          { transaction }
+      if (dbStatus === 'dosen' && this._hasRawQuery()) {
+        await this.models.sequelize.query(
+          'CALL sp_tambah_dosen(:username, :pass, :nidn, :namadosen, :email)',
+          {
+            replacements: {
+              username: cleanUsername,
+              pass: hashedPass,
+              nidn: nomorInduk,
+              namadosen: namaLengkap,
+              email: cleanEmail,
+            },
+          }
         );
-        if (dbStatus === 'dosen') {
-          await this.models.Dosen.create(
-            { userid: createdUser.userid, nidn: nomorInduk, namadosen: namaLengkap, email: cleanEmail },
+      } else {
+        await this.models.sequelize.transaction(async (transaction) => {
+          await this.models.User.create(
+            { username: cleanUsername, pass: hashedPass, status: dbStatus, is_active: true },
             { transaction }
           );
-        } else {
-          await this.models.Mahasiswa.create(
-            { userid: createdUser.userid, nim: nomorInduk, namamhs: namaLengkap, email: cleanEmail },
-            { transaction }
-          );
-        }
-        return createdUser.userid;
-      });
+          if (dbStatus === 'dosen') {
+            await this.models.Dosen.create(
+              { nidn: nomorInduk, username: cleanUsername, namadosen: namaLengkap, email: cleanEmail },
+              { transaction }
+            );
+          } else {
+            await this.models.Mahasiswa.create(
+              { nim: nomorInduk, username: cleanUsername, namamhs: namaLengkap, email: cleanEmail },
+              { transaction }
+            );
+          }
+        });
+      }
 
-      const fullUser = await this.models.User.findByPk(createdUserId, { include: PROFILE_INCLUDES });
-      return res.status(201).json(this._issueTokenPair(toUserDto(fullUser)));
+      const dto = await this._findUserDtoByUsername(cleanUsername);
+      return res.status(201).json(this._issueTokenPair(dto));
     } catch (err) {
       return next(err);
     }
@@ -138,30 +229,32 @@ class AuthController {
 
   async login(req, res, next) {
     try {
-      const { nomor_induk, username, password } = req.body || {};
-      const identifier = String(nomor_induk || username || '').trim();
+      const { email, nomor_induk, username, password } = req.body || {};
+      const emailInput = String(email || nomor_induk || username || '').trim();
       const plainPassword = String(password || '').trim();
 
-      if (!identifier || !plainPassword) {
-        throw new AppError(400, 'Username dan Password wajib diisi');
+      if (!emailInput || !plainPassword) {
+        throw new AppError(400, 'Email dan Password wajib diisi');
+      }
+      if (!isValidEmail(emailInput)) {
+        throw new AppError(400, 'Masukkan alamat email kampus yang valid.');
       }
 
-      const userRow = await this._findUserByIdentifier(identifier);
-      if (!userRow) {
-        throw new AppError(401, 'NIM/NIDN atau password salah');
+      const matched = await this._findUserByEmail(emailInput);
+      if (!matched) {
+        throw new AppError(401, 'Email atau password salah');
       }
 
-      const validPassword = await this.passwordHasher.compare(plainPassword, userRow.pass);
+      const validPassword = await this.passwordHasher.compare(plainPassword, matched.pass);
       if (!validPassword) {
-        throw new AppError(401, 'NIM/NIDN atau password salah');
+        throw new AppError(401, 'Email atau password salah');
       }
 
-      if (userRow.is_active === false) {
+      if (matched.is_active === false) {
         throw new AppError(403, 'Akun Anda dinonaktifkan, hubungi Admin.');
       }
 
-      const user = toUserDto(userRow);
-      return res.json(this._issueTokenPair(user));
+      return res.json(this._issueTokenPair(matched.dto));
     } catch (err) {
       return next(err);
     }
@@ -182,15 +275,15 @@ class AuthController {
         throw new AppError(401, 'Refresh token tidak valid atau sudah kedaluwarsa.');
       }
 
-      const userRow = await this.models.User.findByPk(decoded.id_user, { include: PROFILE_INCLUDES });
-      if (!userRow) {
+      const dto = await this._findUserDtoByUsername(decoded.id_user);
+      if (!dto) {
         throw new AppError(404, 'Pengguna tidak ditemukan.');
       }
-      if (userRow.is_active === false) {
+      if (dto.is_active === false) {
         throw new AppError(403, 'Akun Anda dinonaktifkan, hubungi Admin.');
       }
 
-      return res.json(this._issueTokenPair(toUserDto(userRow)));
+      return res.json(this._issueTokenPair(dto));
     } catch (err) {
       return next(err);
     }
@@ -198,16 +291,14 @@ class AuthController {
 
   async me(req, res, next) {
     try {
-      const userRow = await this.models.User.findByPk(req.user.id_user, {
-        include: PROFILE_INCLUDES,
-      });
-      if (!userRow) {
+      const dto = await this._findUserDtoByUsername(req.user.id_user);
+      if (!dto) {
         throw new AppError(404, 'Pengguna tidak ditemukan.');
       }
-      if (userRow.is_active === false) {
+      if (dto.is_active === false) {
         throw new AppError(403, 'Akun Anda dinonaktifkan, hubungi Admin.');
       }
-      return res.json(toUserDto(userRow));
+      return res.json(dto);
     } catch (err) {
       return next(err);
     }
@@ -232,7 +323,7 @@ class AuthController {
       if (userRow.status === 'mhs') {
         await this.models.Mahasiswa.update(
           { fcm_token: cleanToken },
-          { where: { userid: userRow.userid } }
+          { where: { username: userRow.username } }
         );
       }
 
