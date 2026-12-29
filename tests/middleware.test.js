@@ -66,6 +66,11 @@ test('NotFoundHandler & ErrorHandler: mengembalikan status JSON untuk AppError, 
   errorHandler({ original: { code: '22001', message: 'value too long for type character varying(50)' } }, {}, resTrunc, () => {});
   assert.equal(resTrunc.statusCode, 400);
 
+  const resRestrict = makeMockRes();
+  errorHandler({ original: { code: '23001', message: 'violates RESTRICT setting of foreign key constraint' } }, {}, resRestrict, () => {});
+  assert.equal(resRestrict.statusCode, 400);
+  assert.match(resRestrict.body.message, /masih berelasi/);
+
   const resMulter = makeMockRes();
   errorHandler(new multer.MulterError('LIMIT_FILE_SIZE'), {}, resMulter, () => {});
   assert.equal(resMulter.statusCode, 400);

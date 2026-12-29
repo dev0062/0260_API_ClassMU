@@ -20,7 +20,7 @@ function errorHandler(err, _req, res, _next) {
   if (err?.name === 'SequelizeUniqueConstraintError' || pgCode === '23505') {
     return res.status(409).json({ message: 'Data sudah terdaftar (duplikat username, NIM/NIDN, atau email).' });
   }
-  if (err?.name === 'SequelizeForeignKeyConstraintError' || pgCode === '23503') {
+  if (err?.name === 'SequelizeForeignKeyConstraintError' || pgCode === '23503' || pgCode === '23001') {
     return res.status(400).json({ message: 'Data tidak dapat diubah/dihapus karena masih berelasi di database.' });
   }
   if (pgCode === 'P0001' || pgCode === '23514' || pgCode === '22001') {

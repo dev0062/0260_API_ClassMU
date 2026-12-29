@@ -44,7 +44,12 @@ class JwtTokenService {
 
   signRefreshToken(payload) {
     return jwt.sign(
-      { id_user: payload.id_user, role: payload.role, tokenType: 'refresh' },
+      {
+        id_user: payload.id_user,
+        role: payload.role,
+        ...(payload.pwdSig ? { pwdSig: payload.pwdSig } : {}),
+        tokenType: 'refresh',
+      },
       this._requireRefreshSecret(),
       { expiresIn: this.refreshExpiresIn }
     );

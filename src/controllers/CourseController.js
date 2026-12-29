@@ -95,8 +95,18 @@ class CourseController {
           order: [['kodemk', 'ASC']],
         });
 
-        // Kumpulkan daftar kelas aktif per matkul dari View v_krs_mahasiswa (misal "A,B")
+        // Kumpulkan daftar kelas aktif per matkul dari kolom matakuliah.kelas DAN View v_krs_mahasiswa
         const classesByMk = new Map();
+        for (const row of rows) {
+          const key = String(row.kodemk);
+          const set = new Set(
+            String(row.kelas || '')
+              .split(',')
+              .map((k) => k.trim().toUpperCase())
+              .filter(Boolean)
+          );
+          classesByMk.set(key, set);
+        }
         if (this._hasRawQuery()) {
           const krsClassRows = await this.models.sequelize.query(
             'SELECT DISTINCT kodemk, kelas FROM v_krs_mahasiswa WHERE nidn = :nidn ORDER BY kelas ASC',
@@ -104,14 +114,14 @@ class CourseController {
           );
           for (const item of krsClassRows) {
             const key = String(item.kodemk);
-            if (!classesByMk.has(key)) classesByMk.set(key, []);
-            if (item.kelas) classesByMk.get(key).push(String(item.kelas).trim().toUpperCase());
+            if (!classesByMk.has(key)) classesByMk.set(key, new Set());
+            if (item.kelas) classesByMk.get(key).add(String(item.kelas).trim().toUpperCase());
           }
         }
 
         return res.json(
           rows.map((row) => {
-            const availableClasses = classesByMk.get(String(row.kodemk)) || [];
+            const availableClasses = [...(classesByMk.get(String(row.kodemk)) || [])].sort();
             return toCourseDto(row, availableClasses.join(','));
           })
         );

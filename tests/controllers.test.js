@@ -150,6 +150,82 @@ test('CRUDS Controllers: User (View & SP), Course, Krs, Broadcast, Upload, & Hea
   assert.equal(krsCreateRes.body.kode_mk, 'TI501');
   assert.equal(krsCreateRes.body.kelas, 'A');
 
+  // KrsController menolak kelas non-huruf (contoh: '12')
+  let invalidKrsKelasErr = null;
+  await krsCtrl.create(
+    { user: { id_user: 'admin', role: 'ADMIN' }, body: { nim: '20240140260', id_mk: 'TI501', kelas: '12' } },
+    createMockRes(),
+    (e) => { invalidKrsKelasErr = e; }
+  );
+  assert.equal(invalidKrsKelasErr.statusCode, 400);
+
+  // UserController.update menolak perubahan role user
+  let roleChangeErr = null;
+  await userCtrl.update(
+    {
+      user: { id_user: 'admin.tu' },
+      params: { id: '20240140260' },
+      body: {
+        nomor_induk: '0518048501',
+        nama_lengkap: 'Zain Dosen',
+        email: 'zain@mail.umy.ac.id',
+        role: 'DOSEN',
+        is_active: true,
+      },
+    },
+    createMockRes(),
+    (e) => { roleChangeErr = e; }
+  );
+  assert.equal(roleChangeErr.statusCode, 400);
+
+  // UserController.create untuk Dosen meneruskan MK, semester, & kelas ke SP sp_tambah_dosen
+  const spCalls = [];
+  const spUserCtrl = new UserController({
+    models: {
+      sequelize: {
+        async query(sql, opts) {
+          spCalls.push({ sql, replacements: opts?.replacements || {} });
+          if (sql.includes('SELECT namamk FROM matakuliah')) return [{ namamk: 'PAM' }];
+          return [];
+        },
+      },
+      User: {
+        async findByPk(username) {
+          return {
+            username: String(username),
+            status: 'dosen',
+            is_active: true,
+            dosenProfile: { nidn: '0512345678', namadosen: 'Dosen Baru', email: 'baru@mail.umy.ac.id' },
+          };
+        },
+      },
+    },
+    passwordHasher: { async hash(p) { return `hash:${p}`; } },
+  });
+  const createDosenRes = createMockRes();
+  await spUserCtrl.create(
+    {
+      body: {
+        nomor_induk: '0512345678',
+        nama_lengkap: 'Dosen Baru',
+        email: 'baru@mail.umy.ac.id',
+        password: 'Password123',
+        role: 'DOSEN',
+        kode_mk: 'TI502',
+        nama_mk: 'Pengembangan Aplikasi Mobile',
+        semester: '5',
+        kelas: 'a, b',
+      },
+    },
+    createDosenRes,
+    (err) => { if (err) throw err; }
+  );
+  assert.equal(createDosenRes.statusCode, 201);
+  const dosenSp = spCalls.find((c) => c.sql.includes('CALL sp_tambah_dosen'));
+  assert.ok(dosenSp);
+  assert.equal(dosenSp.replacements.kodemk, 'TI502');
+  assert.equal(dosenSp.replacements.kelas, 'A,B');
+
   // Broadcast markRead -> 204
   const bcCtrl = new BroadcastController({ models: {} });
   const readRes = createMockRes();

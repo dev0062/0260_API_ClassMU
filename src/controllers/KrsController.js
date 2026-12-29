@@ -164,8 +164,8 @@ class KrsController {
       if (!cleanKodeMk || !cleanKelas) {
         throw new AppError(400, 'Mahasiswa, mata kuliah, dan kelas wajib diisi.');
       }
-      if (cleanKelas.length > 2) {
-        throw new AppError(400, 'Kelas maksimal 2 karakter (contoh: A, B).');
+      if (!/^[A-Z]{1,2}$/.test(cleanKelas)) {
+        throw new AppError(400, 'Format kelas tidak valid (1–2 huruf kapital, contoh: A, B, AA).');
       }
 
       const [mhs, course] = await Promise.all([
@@ -205,8 +205,8 @@ class KrsController {
         ? String(req.body.kelas).trim().toUpperCase()
         : existing.kelas;
 
-      if (!nextKelas || nextKelas.length > 2) {
-        throw new AppError(400, 'Kelas wajib diisi (maksimal 2 karakter).');
+      if (!/^[A-Z]{1,2}$/.test(nextKelas)) {
+        throw new AppError(400, 'Format kelas tidak valid (1–2 huruf kapital, contoh: A, B, AA).');
       }
 
       const course = await this.models.MataKuliah.findByPk(nextKodeMk);

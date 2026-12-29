@@ -1,6 +1,11 @@
 const { Op, QueryTypes } = require('sequelize');
 const AppError = require('../utils/AppError');
-const { assertValidRole, assertValidPassword, assertUserFieldConstraints } = require('../utils/srsValidators');
+const {
+  assertValidRole,
+  assertValidPassword,
+  assertUserFieldConstraints,
+  assertValidSemester,
+} = require('../utils/srsValidators');
 const { toApiRole, toDbStatus, toUserDto } = require('../utils/dtoMapper');
 
 const PROFILE_INCLUDES = [
@@ -182,9 +187,109 @@ class UserController {
     }
   }
 
+  async _normalizeInitialCourseAssignment(dbStatus, { kode_mk, nama_mk, semester, kelas }) {
+    const cleanKodeMk = String(kode_mk || '').trim().toUpperCase();
+    const cleanNamaMk = String(nama_mk || '').trim();
+    const rawSemester = String(semester || '').trim();
+    const rawKelas = String(kelas || '').trim();
+
+    if (!cleanKodeMk && !cleanNamaMk) {
+      return null;
+    }
+    if (cleanKodeMk.length > 10) {
+      throw new AppError(400, 'Kode MK maksimal 10 karakter.');
+    }
+    if (cleanNamaMk.length > 50) {
+      throw new AppError(400, 'Nama MK maksimal 50 karakter.');
+    }
+
+    if (dbStatus === 'dosen') {
+      const kelasList = rawKelas
+        ? [...new Set(rawKelas.split(',').map((k) => k.trim().toUpperCase()).filter(Boolean))].sort()
+        : [];
+      for (const k of kelasList) {
+        if (!/^[A-Z]{1,2}$/.test(k)) {
+          throw new AppError(400, 'Format kelas tidak valid (1–2 huruf kapital, contoh: A atau A,B).');
+        }
+      }
+      const cleanSemester = rawSemester ? assertValidSemester(rawSemester) : '1';
+      let resolvedKodeMk = cleanKodeMk;
+
+      if (!resolvedKodeMk && cleanNamaMk && this._hasRawQuery()) {
+        const existing = await this.models.sequelize.query(
+          'SELECT kodemk FROM matakuliah WHERE LOWER(namamk) = LOWER(:namamk) LIMIT 1',
+          { replacements: { namamk: cleanNamaMk }, type: QueryTypes.SELECT }
+        );
+        if (existing.length > 0) {
+          resolvedKodeMk = String(existing[0].kodemk);
+        } else {
+          const countRows = await this.models.sequelize.query(
+            'SELECT COUNT(*)::int AS total FROM matakuliah',
+            { type: QueryTypes.SELECT }
+          );
+          let seq = Number(countRows[0]?.total || 0) + 1;
+          resolvedKodeMk = `MK${String(seq).padStart(3, '0')}`;
+          while (true) {
+            const clash = await this.models.sequelize.query(
+              'SELECT 1 FROM matakuliah WHERE UPPER(kodemk) = :kodemk LIMIT 1',
+              { replacements: { kodemk: resolvedKodeMk }, type: QueryTypes.SELECT }
+            );
+            if (clash.length === 0) break;
+            seq += 1;
+            resolvedKodeMk = `MK${String(seq).padStart(3, '0')}`;
+          }
+        }
+      }
+
+      if (!cleanNamaMk && resolvedKodeMk && this._hasRawQuery()) {
+        const existing = await this.models.sequelize.query(
+          'SELECT namamk FROM matakuliah WHERE UPPER(kodemk) = :kodemk LIMIT 1',
+          { replacements: { kodemk: resolvedKodeMk }, type: QueryTypes.SELECT }
+        );
+        if (existing.length === 0) {
+          throw new AppError(400, 'Nama mata kuliah wajib diisi untuk mata kuliah baru.');
+        }
+      }
+
+      return {
+        kodemk: resolvedKodeMk || null,
+        namamk: cleanNamaMk || null,
+        semester: cleanSemester,
+        kelas: kelasList.length > 0 ? kelasList.join(',') : null,
+      };
+    }
+
+    if (dbStatus === 'mhs') {
+      const cleanKelas = rawKelas.toUpperCase();
+      if (!/^[A-Z]{1,2}$/.test(cleanKelas)) {
+        throw new AppError(400, 'Kelas mahasiswa wajib diisi (1–2 huruf kapital, contoh: A, B, AA).');
+      }
+      return {
+        kodemk: cleanKodeMk || null,
+        namamk: cleanNamaMk || null,
+        semester: null,
+        kelas: cleanKelas,
+      };
+    }
+
+    return null;
+  }
+
   async create(req, res, next) {
     try {
-      const { nomor_induk, username, nama_lengkap, email, password, role, is_active = true } = req.body || {};
+      const {
+        nomor_induk,
+        username,
+        nama_lengkap,
+        email,
+        password,
+        role,
+        is_active = true,
+        kode_mk,
+        nama_mk,
+        semester,
+        kelas,
+      } = req.body || {};
       if (!nomor_induk || !nama_lengkap || !email || !password || !role) {
         throw new AppError(400, 'Seluruh kolom wajib harus diisi.');
       }
@@ -195,12 +300,18 @@ class UserController {
       await this._assertEmailAvailableAcrossTables(cleanEmail);
 
       const dbStatus = toDbStatus(role);
+      const courseAssign = await this._normalizeInitialCourseAssignment(dbStatus, {
+        kode_mk,
+        nama_mk,
+        semester,
+        kelas,
+      });
       const hashedPass = await this.passwordHasher.hash(String(password));
       const cleanUsername = String(username || cleanNomorInduk).trim();
 
       if (dbStatus === 'dosen' && this._hasRawQuery()) {
         await this.models.sequelize.query(
-          'CALL sp_tambah_dosen(:username, :pass, :nidn, :namadosen, :email)',
+          'CALL sp_tambah_dosen(:username, :pass, :nidn, :namadosen, :email, :kodemk, :namamk, :semester, :kelas)',
           {
             replacements: {
               username: cleanUsername,
@@ -208,6 +319,10 @@ class UserController {
               nidn: cleanNomorInduk,
               namadosen: cleanNama,
               email: cleanEmail,
+              kodemk: courseAssign?.kodemk ?? null,
+              namamk: courseAssign?.namamk ?? null,
+              semester: courseAssign?.semester ?? '1',
+              kelas: courseAssign?.kelas ?? null,
             },
           }
         );
@@ -218,7 +333,7 @@ class UserController {
         }
       } else if (dbStatus === 'mhs' && this._hasRawQuery()) {
         await this.models.sequelize.query(
-          'CALL sp_tambah_mahasiswa(:username, :pass, :nim, :namamhs, :email)',
+          'CALL sp_tambah_mahasiswa(:username, :pass, :nim, :namamhs, :email, :kodemk, :namamk, :kelas)',
           {
             replacements: {
               username: cleanUsername,
@@ -226,6 +341,9 @@ class UserController {
               nim: cleanNomorInduk,
               namamhs: cleanNama,
               email: cleanEmail,
+              kodemk: courseAssign?.kodemk ?? null,
+              namamk: courseAssign?.namamk ?? null,
+              kelas: courseAssign?.kelas ?? null,
             },
           }
         );
@@ -256,6 +374,9 @@ class UserController {
       const fullUser = await this.models.User.findByPk(cleanUsername, { include: PROFILE_INCLUDES });
       const dto = toUserDto(fullUser);
       this.realtimeHub?.publish('users_updated', { id_user: dto.id_user });
+      if (courseAssign) {
+        this.realtimeHub?.publish('courses_updated', { kode_mk: courseAssign.kodemk || '' });
+      }
       return res.status(201).json(dto);
     } catch (err) {
       return next(err);
@@ -286,28 +407,12 @@ class UserController {
 
       await this._assertEmailAvailableAcrossTables(cleanEmail, existing.username);
       const targetStatus = toDbStatus(role);
+      if (existing.status !== targetStatus) {
+        throw new AppError(400, 'Role pengguna tidak dapat diubah setelah akun dibuat.');
+      }
       const nextActive = is_active === undefined ? existing.is_active : Boolean(is_active);
 
       await this.models.sequelize.transaction(async (transaction) => {
-        if (existing.status !== targetStatus) {
-          await this._deleteRoleProfiles(existing.username, transaction);
-          await existing.update(
-            { status: targetStatus, is_active: nextActive },
-            { transaction }
-          );
-          await this._createRoleProfile(
-            targetStatus,
-            {
-              username: existing.username,
-              nomorInduk: cleanNomorInduk,
-              namaLengkap: cleanNama,
-              email: cleanEmail,
-            },
-            transaction
-          );
-          return;
-        }
-
         await existing.update({ is_active: nextActive }, { transaction });
         if (targetStatus === 'admin') {
           await this.models.Admin.update(
@@ -390,6 +495,7 @@ class UserController {
         throw new AppError(404, 'Pengguna tidak ditemukan.');
       }
 
+      this.realtimeHub?.publish('users_updated', { id_user: String(req.params.id) });
       return res.json({ message: 'Kata sandi pengguna berhasil direset.' });
     } catch (err) {
       return next(err);

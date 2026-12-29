@@ -7,9 +7,9 @@ function createKrsRouter({ krsController, authenticateToken }) {
 
   router.get('/', authenticateToken, krsController.list);
   router.get('/:id', authenticateToken, krsController.detail);
-  router.post('/', authenticateToken, requireRole(USER_ROLES.ADMIN, USER_ROLES.MAHASISWA), krsController.create);
-  router.put('/:id', authenticateToken, requireRole(USER_ROLES.ADMIN, USER_ROLES.MAHASISWA), krsController.update);
-  router.delete('/:id', authenticateToken, requireRole(USER_ROLES.ADMIN, USER_ROLES.MAHASISWA), krsController.remove);
+  router.post('/', authenticateToken, requireRole(USER_ROLES.ADMIN), krsController.create);
+  router.put('/:id', authenticateToken, requireRole(USER_ROLES.ADMIN), krsController.update);
+  router.delete('/:id', authenticateToken, requireRole(USER_ROLES.ADMIN), krsController.remove);
 
   return router;
 }

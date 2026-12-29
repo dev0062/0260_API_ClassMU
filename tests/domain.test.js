@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const { toApiRole, toDbStatus, toUserDto, toCourseDto, toBroadcastDto } = require('../src/utils/dtoMapper');
 const {
   isValidEmail,
+  isValidFullName,
+  isValidNomorInduk,
   isStrongPassword,
   assertValidRole,
   assertValidPassword,
@@ -101,6 +103,35 @@ test('SRS Validators: validasi email UMY, role, semester 1-14, panjang kolom SQL
     email: 'dev.alldino.ft24@mail.umy.ac.id',
   });
   assert.equal(okMhs.email, 'dev.alldino.ft24@mail.umy.ac.id');
+
+  assert.equal(isValidFullName('Dr. Hendra Wijaya, M.Kom.'), true);
+  assert.equal(isValidFullName('Budi 123'), false);
+  assert.equal(isValidFullName('Rizky99'), false);
+  assert.equal(isValidFullName('Rizky@Pratama'), false);
+  assert.equal(isValidNomorInduk('MAHASISWA', '20240140260'), true);
+  assert.equal(isValidNomorInduk('MAHASISWA', '2024abc0260'), false);
+  assert.equal(isValidNomorInduk('MAHASISWA', '2024014'), false);
+  assert.equal(isValidNomorInduk('DOSEN', '0518048501'), true);
+  assert.equal(isValidNomorInduk('ADMIN', '3404071505880001'), true);
+
+  assert.throws(
+    () =>
+      assertUserFieldConstraints('MAHASISWA', {
+        nomor_induk: '20240140260',
+        nama_lengkap: 'Rizky 123',
+        email: 'rizky.ft24@mail.umy.ac.id',
+      }),
+    (err) => err.statusCode === 400
+  );
+  assert.throws(
+    () =>
+      assertUserFieldConstraints('MAHASISWA', {
+        nomor_induk: '2024ABC0260',
+        nama_lengkap: 'Rizky Pratama',
+        email: 'rizky.ft24@mail.umy.ac.id',
+      }),
+    (err) => err.statusCode === 400
+  );
 
   assert.equal(assertValidSemester('5'), '5');
   assert.equal(assertValidSemester('14'), '14');

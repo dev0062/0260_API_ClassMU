@@ -1,5 +1,8 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
 const { Op, QueryTypes } = require('sequelize');
 const AppError = require('../utils/AppError');
+const { UPLOAD_DIR } = require('../middleware/uploadMiddleware');
 const {
   USER_ROLES,
   ALLOWED_CATEGORIES,
@@ -72,20 +75,41 @@ class BroadcastController {
   async _assertCourseClassAllowed(kodemk, targetKelas, nidn = null) {
     let activeClasses = null;
     if (this._hasRawQuery()) {
-      const sql = nidn
+      const krsSql = nidn
         ? 'SELECT DISTINCT UPPER(kelas) AS kelas FROM v_krs_mahasiswa WHERE kodemk = :kodemk AND nidn = :nidn'
         : 'SELECT DISTINCT UPPER(kelas) AS kelas FROM v_krs_mahasiswa WHERE kodemk = :kodemk';
-      const rows = await this.models.sequelize.query(sql, {
-        replacements: { kodemk: String(kodemk), ...(nidn ? { nidn: String(nidn) } : {}) },
-        type: QueryTypes.SELECT,
-      });
-      activeClasses = new Set(rows.map((r) => String(r.kelas || '').trim().toUpperCase()).filter(Boolean));
+      const mkSql = nidn
+        ? 'SELECT kelas FROM matakuliah WHERE kodemk = :kodemk AND nidn = :nidn LIMIT 1'
+        : 'SELECT kelas FROM matakuliah WHERE kodemk = :kodemk LIMIT 1';
+      const replacements = { kodemk: String(kodemk), ...(nidn ? { nidn: String(nidn) } : {}) };
+      const [krsRows, mkRows] = await Promise.all([
+        this.models.sequelize.query(krsSql, { replacements, type: QueryTypes.SELECT }),
+        this.models.sequelize.query(mkSql, { replacements, type: QueryTypes.SELECT }),
+      ]);
+      activeClasses = new Set();
+      for (const r of krsRows) {
+        const k = String(r.kelas || '').trim().toUpperCase();
+        if (k) activeClasses.add(k);
+      }
+      for (const m of mkRows) {
+        for (const k of String(m.kelas || '').split(',')) {
+          const clean = k.trim().toUpperCase();
+          if (clean) activeClasses.add(clean);
+        }
+      }
     } else if (this.models?.Krs?.findAll) {
       const rows = await this.models.Krs.findAll({
         where: { kodemk: String(kodemk) },
         attributes: ['kelas'],
       });
       activeClasses = new Set(rows.map((r) => String(r.kelas || '').trim().toUpperCase()).filter(Boolean));
+      if (this.models?.MataKuliah?.findByPk) {
+        const mk = await this.models.MataKuliah.findByPk(String(kodemk));
+        for (const k of String(mk?.kelas || '').split(',')) {
+          const clean = k.trim().toUpperCase();
+          if (clean) activeClasses.add(clean);
+        }
+      }
     }
 
     if (activeClasses !== null && !activeClasses.has(targetKelas)) {
@@ -125,6 +149,26 @@ class BroadcastController {
       read_at: null,
       reactions_by_user: this.reactionStore.getMap(broadcastId),
     };
+  }
+
+  async _deleteLocalUploadIfUnused(attachmentUri, excludeBroadcastId = null) {
+    const uri = String(attachmentUri || '').trim();
+    if (!uri.startsWith('/api/uploads/')) return;
+    const safeName = path.basename(uri.slice('/api/uploads/'.length));
+    if (!safeName || safeName.includes('..')) return;
+    try {
+      if (typeof this.models?.InfoBroadcast?.count === 'function') {
+        const where = { attachment_uri: uri };
+        if (excludeBroadcastId !== null && excludeBroadcastId !== undefined) {
+          where.broadcastid = { [Op.ne]: excludeBroadcastId };
+        }
+        const stillUsed = await this.models.InfoBroadcast.count({ where });
+        if (stillUsed > 0) return;
+      }
+      await fs.unlink(path.join(UPLOAD_DIR, safeName));
+    } catch (_err) {
+      // Abaikan jika file sudah tidak ada di disk lokal atau berjalan di serverless memoryStorage
+    }
   }
 
   _resolveAttachmentFromRequest(req, fallbackUri = null, fallbackName = null) {
@@ -505,6 +549,7 @@ class BroadcastController {
       const finalKodeMk = nextKodeMk || previousKodeMk;
       await this._assertCourseClassAllowed(finalKodeMk, nextKelas, dosen.nidn);
 
+      const previousAttachmentUri = existing.attachment_uri;
       const attachment = this._resolveAttachmentFromRequest(
         req,
         existing.attachment_uri,
@@ -520,6 +565,10 @@ class BroadcastController {
         attachment_uri: attachment.attachment_uri,
         attachment_name: attachment.attachment_name,
       });
+
+      if (previousAttachmentUri && previousAttachmentUri !== attachment.attachment_uri) {
+        await this._deleteLocalUploadIfUnused(previousAttachmentUri, existing.broadcastid);
+      }
 
       if (finalKodeMk !== previousKodeMk || nextKelas !== previousKelas) {
         const allowedUsernames = await this._findAllowedReactorUsernames(finalKodeMk, nextKelas);
@@ -549,11 +598,19 @@ class BroadcastController {
       const dosen = await this.models.Dosen.findOne({ where: { username: actor.id_user } });
       if (!dosen) throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
 
+      const existing = typeof this.models.InfoBroadcast.findOne === 'function'
+        ? await this.models.InfoBroadcast.findOne({
+            where: { broadcastid: req.params.id, nidn: dosen.nidn },
+          })
+        : null;
       const deleted = await this.models.InfoBroadcast.destroy({
         where: { broadcastid: req.params.id, nidn: dosen.nidn },
       });
       if (!deleted) {
         throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
+      }
+      if (existing?.attachment_uri) {
+        await this._deleteLocalUploadIfUnused(existing.attachment_uri, req.params.id);
       }
       this.reactionStore.clearBroadcast(req.params.id);
       this.realtimeHub?.publish('broadcast_deleted', { id_pengumuman: String(req.params.id) });

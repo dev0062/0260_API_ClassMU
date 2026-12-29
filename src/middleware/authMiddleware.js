@@ -1,9 +1,10 @@
 const AppError = require('../utils/AppError');
+const { computePasswordSig } = require('../utils/passwordSig');
 
 /**
  * Middleware autentikasi JWT Bearer (SRS 4.4) & pembatasan hak akses RBAC (SRS 2.5 & 5.3).
- * Juga memverifikasi status aktif pengguna di database agar akun yang baru dinonaktifkan
- * Admin langsung tertolak meski token JWT belum kedaluwarsa.
+ * Juga memverifikasi status aktif & tanda tangan hash sandi pengguna di database agar akun
+ * yang dinonaktifkan atau direset sandinya oleh Admin langsung tertolak meski token belum kedaluwarsa.
  */
 function createAuthenticateToken(tokenService, { models = null } = {}) {
   return async function authenticateToken(req, _res, next) {
@@ -18,13 +19,16 @@ function createAuthenticateToken(tokenService, { models = null } = {}) {
       const decoded = tokenService.verify(token);
       if (models?.User?.findByPk) {
         const userRow = await models.User.findByPk(decoded.id_user, {
-          attributes: ['username', 'status', 'is_active'],
+          attributes: ['username', 'status', 'is_active', 'pass'],
         });
         if (!userRow) {
           return next(new AppError(401, 'Sesi tidak valid. Pengguna tidak ditemukan.'));
         }
         if (userRow.is_active === false) {
           return next(new AppError(403, 'Akun Anda dinonaktifkan, hubungi Admin.'));
+        }
+        if (decoded.pwdSig && userRow.pass && decoded.pwdSig !== computePasswordSig(userRow.pass)) {
+          return next(new AppError(401, 'Sesi berakhir karena kata sandi berubah. Silakan masuk ulang.'));
         }
       }
       req.user = decoded;

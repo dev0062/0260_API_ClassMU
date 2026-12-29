@@ -3,10 +3,15 @@ const AppError = require('../utils/AppError');
 const { USER_ROLES } = require('../utils/srsRules');
 const {
   isValidEmail,
+  isValidAnyUmyEmail,
   assertValidPassword,
   assertUserFieldConstraints,
 } = require('../utils/srsValidators');
+const { computePasswordSig } = require('../utils/passwordSig');
 const { toApiRole, toDbStatus, toUserDto } = require('../utils/dtoMapper');
+
+const MAX_LOGIN_ATTEMPTS = 5;
+const LOGIN_LOCK_WINDOW_MS = 5 * 60 * 1000;
 
 const PROFILE_INCLUDES = [
   { association: 'adminProfile', required: false },
@@ -23,6 +28,7 @@ class AuthController {
     this.models = models;
     this.passwordHasher = passwordHasher;
     this.tokenService = tokenService;
+    this._loginAttempts = new Map();
     this.register = this.register.bind(this);
     this.login = this.login.bind(this);
     this.refresh = this.refresh.bind(this);
@@ -137,13 +143,47 @@ class AuthController {
     }
   }
 
-  _issueTokenPair(user) {
+  _loginRateKey(req, emailLower) {
+    const ip = String(req?.ip || req?.socket?.remoteAddress || 'local');
+    return `${ip}::${emailLower}`;
+  }
+
+  _assertNotRateLimited(key) {
+    const now = Date.now();
+    const record = this._loginAttempts.get(key);
+    if (!record) return;
+    if (now - record.firstAt > LOGIN_LOCK_WINDOW_MS) {
+      this._loginAttempts.delete(key);
+      return;
+    }
+    if (record.count >= MAX_LOGIN_ATTEMPTS) {
+      throw new AppError(429, 'Terlalu banyak percobaan login gagal. Coba lagi dalam beberapa menit.');
+    }
+  }
+
+  _recordFailedLogin(key) {
+    const now = Date.now();
+    const existing = this._loginAttempts.get(key);
+    if (!existing || now - existing.firstAt > LOGIN_LOCK_WINDOW_MS) {
+      this._loginAttempts.set(key, { count: 1, firstAt: now });
+      return;
+    }
+    existing.count += 1;
+  }
+
+  _clearFailedLogin(key) {
+    this._loginAttempts.delete(key);
+  }
+
+  _issueTokenPair(user, passwordHash = null) {
+    const pwdSig = computePasswordSig(passwordHash);
     const payload = {
       id_user: user.id_user,
       nomor_induk: user.nomor_induk,
       email: user.email,
       role: user.role,
       nama_lengkap: user.nama_lengkap,
+      ...(pwdSig ? { pwdSig } : {}),
     };
     const accessToken = typeof this.tokenService.signAccessToken === 'function'
       ? this.tokenService.signAccessToken(payload)
@@ -235,7 +275,7 @@ class AuthController {
       }
 
       const dto = await this._findUserDtoByUsername(cleanUsername);
-      return res.status(201).json(this._issueTokenPair(dto));
+      return res.status(201).json(this._issueTokenPair(dto, hashedPass));
     } catch (err) {
       return next(err);
     }
@@ -250,17 +290,22 @@ class AuthController {
       if (!emailInput || !plainPassword) {
         throw new AppError(400, 'Email dan Password wajib diisi');
       }
-      if (!isValidEmail(emailInput)) {
-        throw new AppError(400, 'Masukkan alamat email kampus yang valid.');
+      if (!isValidEmail(emailInput) || !isValidAnyUmyEmail(emailInput)) {
+        throw new AppError(400, 'Gunakan alamat email kampus UMY (@umy.ac.id atau @mail.umy.ac.id).');
       }
+
+      const rateKey = this._loginRateKey(req, emailInput.toLowerCase());
+      this._assertNotRateLimited(rateKey);
 
       const matched = await this._findUserByEmail(emailInput);
       if (!matched) {
+        this._recordFailedLogin(rateKey);
         throw new AppError(401, 'Email atau password salah');
       }
 
       const validPassword = await this.passwordHasher.compare(plainPassword, matched.pass);
       if (!validPassword) {
+        this._recordFailedLogin(rateKey);
         throw new AppError(401, 'Email atau password salah');
       }
 
@@ -268,7 +313,8 @@ class AuthController {
         throw new AppError(403, 'Akun Anda dinonaktifkan, hubungi Admin.');
       }
 
-      return res.json(this._issueTokenPair(matched.dto));
+      this._clearFailedLogin(rateKey);
+      return res.json(this._issueTokenPair(matched.dto, matched.pass));
     } catch (err) {
       return next(err);
     }
@@ -289,15 +335,23 @@ class AuthController {
         throw new AppError(401, 'Refresh token tidak valid atau sudah kedaluwarsa.');
       }
 
-      const dto = await this._findUserDtoByUsername(decoded.id_user);
+      const [dto, userAuth] = await Promise.all([
+        this._findUserDtoByUsername(decoded.id_user),
+        this.models.User?.findByPk
+          ? this.models.User.findByPk(decoded.id_user, { attributes: ['username', 'pass', 'is_active'] })
+          : null,
+      ]);
       if (!dto) {
         throw new AppError(404, 'Pengguna tidak ditemukan.');
       }
-      if (dto.is_active === false) {
+      if (dto.is_active === false || userAuth?.is_active === false) {
         throw new AppError(403, 'Akun Anda dinonaktifkan, hubungi Admin.');
       }
+      if (decoded.pwdSig && userAuth?.pass && decoded.pwdSig !== computePasswordSig(userAuth.pass)) {
+        throw new AppError(401, 'Sesi berakhir karena kata sandi berubah. Silakan masuk ulang.');
+      }
 
-      return res.json(this._issueTokenPair(dto));
+      return res.json(this._issueTokenPair(dto, userAuth?.pass || null));
     } catch (err) {
       return next(err);
     }

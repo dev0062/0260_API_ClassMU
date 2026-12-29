@@ -21,6 +21,10 @@ module.exports = (sequelize) =>
         type: DataTypes.STRING(2),
         allowNull: false,
       },
+      kelas: {
+        type: DataTypes.STRING(30),
+        allowNull: true,
+      },
     },
     {
       tableName: 'matakuliah',

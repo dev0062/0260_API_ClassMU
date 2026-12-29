@@ -30,6 +30,7 @@ function createMockRes() {
 test('AuthController: login by Email UMY (via View v_ringkasan_user), register, refresh token, me, dan updateFcmToken', async () => {
   let updatedFcm = null;
   let activeFlag = true;
+  let currentPassHash = 'hash:mhs123';
   const calledSql = [];
   const tokenService = new JwtTokenService('unit_test_secret_key_123456', '1h', 'unit_test_refresh_key_123456', '7d');
 
@@ -93,7 +94,7 @@ test('AuthController: login by Email UMY (via View v_ringkasan_user), register, 
         if (String(username) === '20240140260') {
           return {
             username: '20240140260',
-            pass: 'hash:mhs123',
+            pass: currentPassHash,
             status: 'mhs',
             is_active: activeFlag,
           };
@@ -158,7 +159,7 @@ test('AuthController: login by Email UMY (via View v_ringkasan_user), register, 
   assert.ok(regRes.body.refreshToken);
   assert.equal(regRes.body.user.role, 'MAHASISWA');
 
-  // Login bukan format email ditolak (400)
+  // Login bukan format email / domain non-UMY ditolak (400)
   let nonEmailErr = null;
   await controller.login(
     { body: { email: '20240140260', password: 'mhs123' } },
@@ -166,6 +167,14 @@ test('AuthController: login by Email UMY (via View v_ringkasan_user), register, 
     (e) => { nonEmailErr = e; }
   );
   assert.equal(nonEmailErr.statusCode, 400);
+
+  let nonUmyErr = null;
+  await controller.login(
+    { body: { email: 'hacker@gmail.com', password: 'Password123' } },
+    createMockRes(),
+    (e) => { nonUmyErr = e; }
+  );
+  assert.equal(nonUmyErr.statusCode, 400);
 
   // Login by Email UMY berhasil via View v_ringkasan_user
   const loginRes = createMockRes();
@@ -216,6 +225,39 @@ test('AuthController: login by Email UMY (via View v_ringkasan_user), register, 
   await guard({ headers: { authorization: `Bearer ${validAccess}` } }, {}, (e) => { middlewareErr = e; });
   assert.equal(middlewareErr.statusCode, 403);
   activeFlag = true;
+
+  // Setelah kata sandi direset, access token & refresh token lama langsung hangus (401)
+  currentPassHash = 'hash:PasswordBaru99';
+  let pwdRevokedErr = null;
+  await guard({ headers: { authorization: `Bearer ${validAccess}` } }, {}, (e) => { pwdRevokedErr = e; });
+  assert.equal(pwdRevokedErr.statusCode, 401);
+
+  let refreshRevokedErr = null;
+  await controller.refresh(
+    { body: { refresh_token: loginRes.body.refreshToken } },
+    createMockRes(),
+    (e) => { refreshRevokedErr = e; }
+  );
+  assert.equal(refreshRevokedErr.statusCode, 401);
+  currentPassHash = 'hash:mhs123';
+
+  // Brute-force login: percobaan gagal ke-6 langsung ditolak 429
+  for (let i = 0; i < 5; i += 1) {
+    let failErr = null;
+    await controller.login(
+      { ip: '10.0.0.5', body: { email: 'dev.alldino.ft24@mail.umy.ac.id', password: 'salah' } },
+      createMockRes(),
+      (e) => { failErr = e; }
+    );
+    assert.equal(failErr.statusCode, 401);
+  }
+  let lockedErr = null;
+  await controller.login(
+    { ip: '10.0.0.5', body: { email: 'dev.alldino.ft24@mail.umy.ac.id', password: 'mhs123' } },
+    createMockRes(),
+    (e) => { lockedErr = e; }
+  );
+  assert.equal(lockedErr.statusCode, 429);
 });
 
 test('BroadcastController.detail: membaca dari View v_broadcast_lengkap & v_krs_mahasiswa', async () => {

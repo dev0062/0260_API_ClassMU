@@ -16,6 +16,32 @@ const DOSEN_UMY_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@mail\.umy\.ac\.id$/i;
 const MHS_UMY_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+\.[A-Za-z]+\d{2}@mail\.umy\.ac\.id$/i;
 const SEMESTER_REGEX = /^([1-9]|1[0-4])$/;
 const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
+const MAX_FULL_NAME_LENGTH = 50;
+const FULL_NAME_REGEX = /^\p{L}[\p{L}\s.,'’-]{1,49}$/u;
+const DIGITS_ONLY_REGEX = /^\d+$/;
+const EXPECTED_ID_LENGTH_BY_ROLE = Object.freeze({
+  [USER_ROLES.ADMIN]: { label: 'NIK Admin', length: 16 },
+  [USER_ROLES.DOSEN]: { label: 'NIDN', length: 10 },
+  [USER_ROLES.MAHASISWA]: { label: 'NIM', length: 11 },
+});
+
+function isValidFullName(name) {
+  if (!name || typeof name !== 'string') return false;
+  const clean = name.trim();
+  if (clean.length < 2 || clean.length > MAX_FULL_NAME_LENGTH) return false;
+  if (/\d/.test(clean)) return false;
+  if (!FULL_NAME_REGEX.test(clean)) return false;
+  const letterMatches = clean.match(/\p{L}/gu);
+  return Array.isArray(letterMatches) && letterMatches.length >= 2;
+}
+
+function isValidNomorInduk(role, nomorInduk) {
+  if (!nomorInduk || typeof nomorInduk !== 'string') return false;
+  const clean = nomorInduk.trim();
+  const rule = EXPECTED_ID_LENGTH_BY_ROLE[role];
+  if (!rule) return DIGITS_ONLY_REGEX.test(clean);
+  return DIGITS_ONLY_REGEX.test(clean) && clean.length === rule.length;
+}
 
 function isStrongPassword(password) {
   if (!password || typeof password !== 'string') return false;
@@ -25,6 +51,11 @@ function isStrongPassword(password) {
 function isValidEmail(email) {
   if (!email || typeof email !== 'string') return false;
   return SQL_EMAIL_REGEX.test(email.trim());
+}
+
+function isValidAnyUmyEmail(email) {
+  if (!email || typeof email !== 'string') return false;
+  return ADMIN_UMY_EMAIL_REGEX.test(email.trim());
 }
 
 function isValidUmyEmailForRole(role, email) {
@@ -68,25 +99,36 @@ function assertUserFieldConstraints(role, { nomor_induk, nama_lengkap, email }) 
   if (!isValidEmail(emailStr)) {
     throw new AppError(400, 'Format email tidak valid.');
   }
-  if (nameStr.length > 50) {
-    throw new AppError(400, 'Nama lengkap maksimal 50 karakter.');
+  if (nameStr.length > MAX_FULL_NAME_LENGTH) {
+    throw new AppError(400, `Nama lengkap maksimal ${MAX_FULL_NAME_LENGTH} karakter.`);
+  }
+  if (!isValidFullName(nameStr)) {
+    throw new AppError(
+      400,
+      "Nama lengkap hanya boleh berisi huruf, spasi, dan tanda baca nama (.,'-), tanpa angka."
+    );
   }
   if (emailStr.length > 50) {
     throw new AppError(400, 'Email maksimal 50 karakter.');
   }
 
+  const idRule = EXPECTED_ID_LENGTH_BY_ROLE[role] || EXPECTED_ID_LENGTH_BY_ROLE[USER_ROLES.MAHASISWA];
+  if (!DIGITS_ONLY_REGEX.test(idStr)) {
+    throw new AppError(400, `${idRule.label} hanya boleh berisi angka.`);
+  }
+  if (idStr.length !== idRule.length) {
+    throw new AppError(400, `${idRule.label} harus terdiri dari ${idRule.length} digit angka.`);
+  }
+
   if (role === USER_ROLES.ADMIN) {
-    if (idStr.length > 16) throw new AppError(400, 'NIK Admin maksimal 16 karakter.');
     if (!ADMIN_UMY_EMAIL_REGEX.test(emailStr)) {
       throw new AppError(400, 'Email Admin harus menggunakan domain @umy.ac.id atau @mail.umy.ac.id.');
     }
   } else if (role === USER_ROLES.DOSEN) {
-    if (idStr.length > 10) throw new AppError(400, 'NIDN maksimal 10 karakter.');
     if (!DOSEN_UMY_EMAIL_REGEX.test(emailStr)) {
       throw new AppError(400, 'Email Dosen harus menggunakan domain @mail.umy.ac.id.');
     }
   } else {
-    if (idStr.length > 11) throw new AppError(400, 'NIM maksimal 11 karakter.');
     if (!MHS_UMY_EMAIL_REGEX.test(emailStr)) {
       throw new AppError(400, 'Email Mahasiswa harus berformat UMY (contoh: nama.ft24@mail.umy.ac.id).');
     }
@@ -142,7 +184,10 @@ module.exports = {
   DEFAULT_PAGE_LIMIT,
   MAX_PAGE_LIMIT,
   isValidEmail,
+  isValidAnyUmyEmail,
   isValidUmyEmailForRole,
+  isValidFullName,
+  isValidNomorInduk,
   isStrongPassword,
   assertValidRole,
   assertValidPassword,
