@@ -1,5 +1,7 @@
+const { getActiveSemesterConfig } = require('../utils/srsRules');
+
 /**
- * Controller Health Check (memantau status layanan Express.js & koneksi PostgreSQL Sequelize).
+ * Controller Health Check (memantau status layanan Express.js, PostgreSQL Sequelize, & periode aktif).
  */
 class HealthController {
   constructor({ sequelize = null } = {}) {
@@ -21,6 +23,7 @@ class HealthController {
       status: 'ok',
       service: 'ClassMU API (Express.js - Vercel + Sequelize ORM)',
       database: dbStatus,
+      active_period: getActiveSemesterConfig(),
       timestamp: new Date().toISOString(),
     });
   }

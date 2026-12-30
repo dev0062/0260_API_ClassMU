@@ -1,5 +1,6 @@
 const { Op, QueryTypes } = require('sequelize');
 const AppError = require('../utils/AppError');
+const { assertSemesterInActiveTerm } = require('../utils/srsRules');
 const {
   assertValidRole,
   assertValidPassword,
@@ -212,16 +213,27 @@ class UserController {
           throw new AppError(400, 'Format kelas tidak valid (1–2 huruf kapital, contoh: A atau A,B).');
         }
       }
-      const cleanSemester = rawSemester ? assertValidSemester(rawSemester) : '1';
+      let cleanSemester = rawSemester ? assertValidSemester(rawSemester) : '1';
       let resolvedKodeMk = cleanKodeMk;
+
+      if (resolvedKodeMk && this._hasRawQuery()) {
+        const byCode = await this.models.sequelize.query(
+          'SELECT kodemk, namamk, semester FROM matakuliah WHERE UPPER(kodemk) = :kodemk LIMIT 1',
+          { replacements: { kodemk: resolvedKodeMk }, type: QueryTypes.SELECT }
+        );
+        if (byCode.length > 0 && byCode[0].semester) {
+          cleanSemester = String(byCode[0].semester);
+        }
+      }
 
       if (!resolvedKodeMk && cleanNamaMk && this._hasRawQuery()) {
         const existing = await this.models.sequelize.query(
-          'SELECT kodemk FROM matakuliah WHERE LOWER(namamk) = LOWER(:namamk) LIMIT 1',
+          'SELECT kodemk, semester FROM matakuliah WHERE LOWER(namamk) = LOWER(:namamk) LIMIT 1',
           { replacements: { namamk: cleanNamaMk }, type: QueryTypes.SELECT }
         );
         if (existing.length > 0) {
           resolvedKodeMk = String(existing[0].kodemk);
+          if (existing[0].semester) cleanSemester = String(existing[0].semester);
         } else {
           const countRows = await this.models.sequelize.query(
             'SELECT COUNT(*)::int AS total FROM matakuliah',
@@ -251,6 +263,8 @@ class UserController {
         }
       }
 
+      assertSemesterInActiveTerm(cleanSemester);
+
       return {
         kodemk: resolvedKodeMk || null,
         namamk: cleanNamaMk || null,
@@ -263,6 +277,20 @@ class UserController {
       const cleanKelas = rawKelas.toUpperCase();
       if (!/^[A-Z]{1,2}$/.test(cleanKelas)) {
         throw new AppError(400, 'Kelas mahasiswa wajib diisi (1–2 huruf kapital, contoh: A, B, AA).');
+      }
+      if (this._hasRawQuery()) {
+        const existing = cleanKodeMk
+          ? await this.models.sequelize.query(
+              'SELECT semester FROM matakuliah WHERE UPPER(kodemk) = :kodemk LIMIT 1',
+              { replacements: { kodemk: cleanKodeMk }, type: QueryTypes.SELECT }
+            )
+          : await this.models.sequelize.query(
+              'SELECT semester FROM matakuliah WHERE LOWER(namamk) = LOWER(:namamk) LIMIT 1',
+              { replacements: { namamk: cleanNamaMk }, type: QueryTypes.SELECT }
+            );
+        if (existing.length > 0 && existing[0].semester) {
+          assertSemesterInActiveTerm(existing[0].semester);
+        }
       }
       return {
         kodemk: cleanKodeMk || null,

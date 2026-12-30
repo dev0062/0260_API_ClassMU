@@ -7,6 +7,7 @@ const {
   USER_ROLES,
   ALLOWED_CATEGORIES,
   ALLOWED_REACTIONS,
+  assertSemesterInActiveTerm,
   resolveActiveSemesterKrsRows,
 } = require('../utils/srsRules');
 const { assertValidBroadcastPayload, normalizePagination } = require('../utils/srsValidators');
@@ -435,6 +436,7 @@ class BroadcastController {
       if (!ownedCourse) {
         throw new AppError(403, 'Anda tidak mengampu mata kuliah tersebut.');
       }
+      assertSemesterInActiveTerm(ownedCourse.semester);
       await this._assertCourseClassAllowed(ownedCourse.kodemk, cleanKelas, dosen.nidn);
 
       const attachment = this._resolveAttachmentFromRequest(req);
@@ -534,13 +536,19 @@ class BroadcastController {
       });
       if (!existing) throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
 
+      let targetCourse = null;
       if (nextKodeMk && nextKodeMk !== String(existing.kodemk)) {
-        const ownedCourse = await this.models.MataKuliah.findOne({
+        targetCourse = await this.models.MataKuliah.findOne({
           where: { kodemk: nextKodeMk, nidn: dosen.nidn },
         });
-        if (!ownedCourse) {
+        if (!targetCourse) {
           throw new AppError(403, 'Anda tidak mengampu mata kuliah tersebut.');
         }
+      } else if (this.models?.MataKuliah?.findByPk) {
+        targetCourse = await this.models.MataKuliah.findByPk(String(existing.kodemk));
+      }
+      if (targetCourse?.semester) {
+        assertSemesterInActiveTerm(targetCourse.semester);
       }
 
       const nextKelas = this._normalizeTargetKelas(kelas !== undefined ? kelas : existing.kelas);

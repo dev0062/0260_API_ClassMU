@@ -323,3 +323,69 @@ test('SRS Lintas Semester & MKWU: Mahasiswa mendapat seluruh KRS aktif (MKWU sem
   assert.deepEqual(capturedKodeMks, ['MKWU1', 'TI301', 'TI501']);
   assert.equal(bcRes.body[0].kelas, 'B');
 });
+
+test('Periode Semester Berjalan (Ganjil/Genap): tolak MK semester Genap saat periode Ganjil pada Broadcast, Course, KRS, dan User SP', async () => {
+  const prevTerm = process.env.ACTIVE_SEMESTER_TERM;
+  process.env.ACTIVE_SEMESTER_TERM = 'GANJIL';
+  try {
+    // 1. CourseController.list Dosen menyaring hanya MK semester Ganjil
+    const courseCtrl = new CourseController({
+      models: {
+        Dosen: { async findOne() { return { nidn: '0415088702', username: 'dosen.pam', namadosen: 'Dosen PAM' }; } },
+        Mahasiswa: {},
+        Krs: {},
+        MataKuliah: {
+          async findAll() {
+            return [
+              { kodemk: 'TI502', namamk: 'PAM', semester: '5', kelas: 'A', nidn: '0415088702', dosen: { username: 'dosen.pam', namadosen: 'Dosen PAM' } },
+              { kodemk: 'TI402', namamk: 'Basis Data Genap', semester: '4', kelas: 'A', nidn: '0415088702', dosen: { username: 'dosen.pam', namadosen: 'Dosen PAM' } },
+            ];
+          },
+        },
+      },
+    });
+    const dosenListRes = createMockRes();
+    await courseCtrl.list({ user: { id_user: 'dosen.pam', role: 'DOSEN' }, query: {} }, dosenListRes, () => {});
+    assert.deepEqual(dosenListRes.body.map((c) => c.kode_mk), ['TI502']);
+
+    // 2. BroadcastController.create menolak broadcast pada MK semester Genap
+    const bcCtrl = new BroadcastController({
+      models: {
+        Dosen: { async findOne() { return { nidn: '0415088702', username: 'dosen.pam', namadosen: 'Dosen PAM' }; } },
+        MataKuliah: {
+          async findOne() {
+            return { kodemk: 'TI402', namamk: 'Basis Data Genap', semester: '4', kelas: 'A', nidn: '0415088702' };
+          },
+        },
+      },
+    });
+    let bcTermErr = null;
+    await bcCtrl.create(
+      {
+        user: { id_user: 'dosen.pam', role: 'DOSEN' },
+        body: { id_mk: 'TI402', kelas: 'A', kategori: 'JADWAL', judul: 'Info Genap', isi_pesan: 'Coba kirim' },
+      },
+      createMockRes(),
+      (err) => { bcTermErr = err; }
+    );
+    assert.equal(bcTermErr.statusCode, 400);
+
+    // 3. KrsController.create menolak pendaftaran KRS pada MK semester Genap
+    const krsCtrl = new KrsController({
+      models: {
+        Mahasiswa: { async findOne() { return { nim: '20240140260', username: '20240140260', namamhs: 'Zain' }; } },
+        MataKuliah: { async findByPk() { return { kodemk: 'TI402', namamk: 'Basis Data Genap', semester: '4' }; } },
+      },
+    });
+    let krsTermErr = null;
+    await krsCtrl.create(
+      { user: { id_user: 'admin', role: 'ADMIN' }, body: { nim: '20240140260', id_mk: 'TI402', kelas: 'A' } },
+      createMockRes(),
+      (err) => { krsTermErr = err; }
+    );
+    assert.equal(krsTermErr.statusCode, 400);
+  } finally {
+    if (prevTerm === undefined) delete process.env.ACTIVE_SEMESTER_TERM;
+    else process.env.ACTIVE_SEMESTER_TERM = prevTerm;
+  }
+});

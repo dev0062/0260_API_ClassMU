@@ -1,6 +1,11 @@
 const { Op, QueryTypes } = require('sequelize');
 const AppError = require('../utils/AppError');
-const { USER_ROLES, resolveActiveSemesterKrsRows } = require('../utils/srsRules');
+const {
+  USER_ROLES,
+  isSemesterInActiveTerm,
+  assertSemesterInActiveTerm,
+  resolveActiveSemesterKrsRows,
+} = require('../utils/srsRules');
 const { assertValidSemester } = require('../utils/srsValidators');
 const { toCourseDto } = require('../utils/dtoMapper');
 
@@ -83,17 +88,46 @@ class CourseController {
           include: this._dosenInclude(),
           order: [['kodemk', 'ASC']],
         });
-        return res.json(rows.map((row) => toCourseDto(row)));
+        const classesByMk = new Map();
+        for (const row of rows) {
+          const set = new Set(
+            String(row.kelas || '')
+              .split(',')
+              .map((k) => k.trim().toUpperCase())
+              .filter(Boolean)
+          );
+          classesByMk.set(String(row.kodemk), set);
+        }
+        if (this._hasRawQuery()) {
+          const krsClassRows = await this.models.sequelize.query(
+            'SELECT DISTINCT kodemk, kelas FROM v_krs_mahasiswa ORDER BY kelas ASC',
+            { type: QueryTypes.SELECT }
+          );
+          for (const item of krsClassRows) {
+            const key = String(item.kodemk);
+            if (!classesByMk.has(key)) classesByMk.set(key, new Set());
+            if (item.kelas) classesByMk.get(key).add(String(item.kelas).trim().toUpperCase());
+          }
+        }
+        return res.json(
+          rows.map((row) => {
+            const merged = [...(classesByMk.get(String(row.kodemk)) || [])].sort();
+            return toCourseDto(row, merged.join(','));
+          })
+        );
       }
 
       if (actor.role === USER_ROLES.DOSEN) {
         const dosen = await Dosen.findOne({ where: { username: actor.id_user } });
         if (!dosen) return res.json([]);
-        const rows = await MataKuliah.findAll({
+        const allRows = await MataKuliah.findAll({
           where: { nidn: dosen.nidn, ...filterWhere },
           include: this._dosenInclude(),
           order: [['kodemk', 'ASC']],
         });
+        const rows = semester && String(semester).trim()
+          ? allRows
+          : allRows.filter((row) => isSemesterInActiveTerm(row.semester));
 
         // Kumpulkan daftar kelas aktif per matkul dari kolom matakuliah.kelas DAN View v_krs_mahasiswa
         const classesByMk = new Map();
@@ -215,6 +249,7 @@ class CourseController {
   async create(req, res, next) {
     try {
       const { kodemk, namamk, semester, dosenKey } = this._validateCoursePayload(req.body || {});
+      assertSemesterInActiveTerm(semester);
       const nidn = await this._resolveDosenNidn(dosenKey);
       if (!nidn) {
         throw new AppError(400, 'Dosen pengampu harus merupakan akun berstatus Dosen yang valid.');
@@ -244,6 +279,7 @@ class CourseController {
         semester: req.body?.semester ?? existing.semester,
         id_dosen: req.body?.id_dosen ?? req.body?.nidn ?? existing.nidn,
       });
+      assertSemesterInActiveTerm(semester);
 
       const nidn = await this._resolveDosenNidn(dosenKey);
       if (!nidn) {

@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { toApiRole, toDbStatus, toUserDto, toCourseDto, toBroadcastDto } = require('../src/utils/dtoMapper');
+const { isSemesterInActiveTerm, assertSemesterInActiveTerm } = require('../src/utils/srsRules');
 const {
   isValidEmail,
   isValidFullName,
@@ -155,4 +156,14 @@ test('SRS Validators: validasi email UMY, role, semester 1-14, panjang kolom SQL
 
   assert.deepEqual(normalizePagination({ page: 1, limit: 99 }), { page: 1, limit: 20, offset: 0 });
   assert.deepEqual(normalizePagination({ page: 3, limit: 10 }), { page: 3, limit: 10, offset: 20 });
+
+  assert.equal(isSemesterInActiveTerm('5', 'GANJIL'), true);
+  assert.equal(isSemesterInActiveTerm('4', 'GANJIL'), false);
+  assert.equal(isSemesterInActiveTerm('4', 'GENAP'), true);
+  assert.equal(isSemesterInActiveTerm('5', 'GENAP'), false);
+  assert.equal(isSemesterInActiveTerm('4', 'ALL'), true);
+  assert.throws(
+    () => assertSemesterInActiveTerm('4', { term: 'GANJIL', academicYear: '2026/2027', label: '2026/2027 Ganjil' }),
+    (err) => err.statusCode === 400
+  );
 });

@@ -1,6 +1,6 @@
 const { QueryTypes } = require('sequelize');
 const AppError = require('../utils/AppError');
-const { USER_ROLES } = require('../utils/srsRules');
+const { USER_ROLES, assertSemesterInActiveTerm } = require('../utils/srsRules');
 const { toKrsDto } = require('../utils/dtoMapper');
 
 /**
@@ -174,6 +174,7 @@ class KrsController {
       ]);
       if (!mhs) throw new AppError(400, 'Mahasiswa KRS tidak ditemukan.');
       if (!course) throw new AppError(404, 'Mata kuliah tidak ditemukan.');
+      assertSemesterInActiveTerm(course.semester);
 
       const created = await this.models.Krs.create({
         nim: mhs.nim,
@@ -211,6 +212,7 @@ class KrsController {
 
       const course = await this.models.MataKuliah.findByPk(nextKodeMk);
       if (!course) throw new AppError(404, 'Mata kuliah tidak ditemukan.');
+      assertSemesterInActiveTerm(course.semester);
 
       await existing.update({ kodemk: nextKodeMk, kelas: nextKelas });
       const updated = await this.models.Krs.findByPk(existing.krsid, { include: this._krsIncludes() });
