@@ -120,18 +120,16 @@ class ConsoleNotificationService {
     if (!messaging) return payload;
 
     try {
+      // Kirim data-only high-priority agar ClassMuMessagingService.onMessageReceived()
+      // selalu berjalan (foreground maupun background), sehingga logo kustom ClassMU
+      // (smallIcon + largeIcon berwarna) dan sakelar notifikasi di Profil selalu aktif.
       const tokens = await this._findEnrolledMahasiswaTokens(broadcast.id_mk, broadcast.kelas);
       if (tokens.length > 0) {
         const result = await messaging.sendEachForMulticast({
           tokens,
-          notification: { title, body },
           data: dataPayload,
           android: {
             priority: 'high',
-            notification: {
-              channelId: 'classmu_broadcast_channel',
-              priority: 'high',
-            },
           },
         });
         if (this.logger && typeof this.logger.info === 'function') {
@@ -140,14 +138,9 @@ class ConsoleNotificationService {
       } else {
         await messaging.send({
           topic: payload.topic,
-          notification: { title, body },
           data: dataPayload,
           android: {
             priority: 'high',
-            notification: {
-              channelId: 'classmu_broadcast_channel',
-              priority: 'high',
-            },
           },
         });
         if (this.logger && typeof this.logger.info === 'function') {
