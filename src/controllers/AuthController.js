@@ -221,11 +221,11 @@ class AuthController {
         nama_lengkap,
         email,
       });
-      assertValidPassword(password, 'Kata sandi');
+      const cleanPassword = assertValidPassword(password, 'Kata sandi');
       await this._assertEmailAvailable(cleanEmail);
 
       const dbStatus = toDbStatus(targetRole);
-      const hashedPass = await this.passwordHasher.hash(String(password));
+      const hashedPass = await this.passwordHasher.hash(cleanPassword);
       const cleanUsername = String(username || nomorInduk).trim();
 
       if (dbStatus === 'dosen' && this._hasRawQuery()) {

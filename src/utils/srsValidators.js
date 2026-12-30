@@ -10,27 +10,47 @@ const {
 
 const DEFAULT_PAGE_LIMIT = 20;
 const MAX_PAGE_LIMIT = 20;
+const MAX_PASSWORD_LENGTH = 72;
+const MAX_EMAIL_LENGTH = 50;
+const MAX_ATTACHMENT_URI_LENGTH = 500;
+const MAX_DATA_URI_LENGTH = 3 * 1024 * 1024;
 const SQL_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const ADMIN_UMY_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@(mail\.)?umy\.ac\.id$/i;
 const DOSEN_UMY_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@mail\.umy\.ac\.id$/i;
 const MHS_UMY_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+\.[A-Za-z]+\d{2}@mail\.umy\.ac\.id$/i;
 const SEMESTER_REGEX = /^([1-9]|1[0-4])$/;
-const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
+const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)\S{8,72}$/;
 const MAX_FULL_NAME_LENGTH = 50;
-const FULL_NAME_REGEX = /^\p{L}[\p{L}\s.,'’-]{1,49}$/u;
+const FULL_NAME_REGEX = /^\p{L}[\p{L} .,'’-]{1,49}$/u;
+const REPEATED_NAME_PUNCT_REGEX = /(\.\.|,,|--|''|’’|[.,'’-]{3,})/;
+const MULTI_SPACE_REGEX = / {2,}/;
+const INVISIBLE_CHAR_REGEX = /[\u200B-\u200D\uFEFF\u00AD]/g;
 const DIGITS_ONLY_REGEX = /^\d+$/;
+const ALL_ZEROS_REGEX = /^0+$/;
+const POSITIVE_INT_REGEX = /^[1-9]\d*$/;
 const EXPECTED_ID_LENGTH_BY_ROLE = Object.freeze({
   [USER_ROLES.ADMIN]: { label: 'NIK Admin', length: 16 },
   [USER_ROLES.DOSEN]: { label: 'NIDN', length: 10 },
   [USER_ROLES.MAHASISWA]: { label: 'NIM', length: 11 },
 });
 
+function hasValidEmailLocalPart(cleanEmail) {
+  const atIndex = cleanEmail.indexOf('@');
+  if (atIndex <= 0) return false;
+  const local = cleanEmail.slice(0, atIndex);
+  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) {
+    return false;
+  }
+  return true;
+}
+
 function isValidFullName(name) {
   if (!name || typeof name !== 'string') return false;
   const clean = name.trim();
   if (clean.length < 2 || clean.length > MAX_FULL_NAME_LENGTH) return false;
-  if (/\d/.test(clean)) return false;
+  if (/\d/.test(clean) || /[\r\n\t]/.test(clean)) return false;
   if (!FULL_NAME_REGEX.test(clean)) return false;
+  if (REPEATED_NAME_PUNCT_REGEX.test(clean) || MULTI_SPACE_REGEX.test(clean)) return false;
   const letterMatches = clean.match(/\p{L}/gu);
   return Array.isArray(letterMatches) && letterMatches.length >= 2;
 }
@@ -38,29 +58,37 @@ function isValidFullName(name) {
 function isValidNomorInduk(role, nomorInduk) {
   if (!nomorInduk || typeof nomorInduk !== 'string') return false;
   const clean = nomorInduk.trim();
+  if (!DIGITS_ONLY_REGEX.test(clean) || ALL_ZEROS_REGEX.test(clean)) return false;
   const rule = EXPECTED_ID_LENGTH_BY_ROLE[role];
-  if (!rule) return DIGITS_ONLY_REGEX.test(clean);
-  return DIGITS_ONLY_REGEX.test(clean) && clean.length === rule.length;
+  if (!rule) return true;
+  return clean.length === rule.length;
 }
 
 function isStrongPassword(password) {
   if (!password || typeof password !== 'string') return false;
-  return STRONG_PASSWORD_REGEX.test(password.trim());
+  const clean = password.trim();
+  if (clean.length < MIN_PASSWORD_LENGTH || clean.length > MAX_PASSWORD_LENGTH) return false;
+  return STRONG_PASSWORD_REGEX.test(clean);
 }
 
 function isValidEmail(email) {
   if (!email || typeof email !== 'string') return false;
-  return SQL_EMAIL_REGEX.test(email.trim());
+  const clean = email.trim();
+  if (clean.length > MAX_EMAIL_LENGTH) return false;
+  return SQL_EMAIL_REGEX.test(clean) && hasValidEmailLocalPart(clean);
 }
 
 function isValidAnyUmyEmail(email) {
   if (!email || typeof email !== 'string') return false;
-  return ADMIN_UMY_EMAIL_REGEX.test(email.trim());
+  const clean = email.trim();
+  if (clean.length > MAX_EMAIL_LENGTH) return false;
+  return ADMIN_UMY_EMAIL_REGEX.test(clean) && hasValidEmailLocalPart(clean);
 }
 
 function isValidUmyEmailForRole(role, email) {
   if (!email || typeof email !== 'string') return false;
   const clean = email.trim();
+  if (clean.length > MAX_EMAIL_LENGTH || !hasValidEmailLocalPart(clean)) return false;
   if (role === USER_ROLES.ADMIN) return ADMIN_UMY_EMAIL_REGEX.test(clean);
   if (role === USER_ROLES.DOSEN) return DOSEN_UMY_EMAIL_REGEX.test(clean);
   if (role === USER_ROLES.MAHASISWA) return MHS_UMY_EMAIL_REGEX.test(clean);
@@ -74,12 +102,26 @@ function assertValidRole(role) {
 }
 
 function assertValidPassword(password, label = 'Kata sandi') {
-  if (!isStrongPassword(password)) {
+  if (!password || typeof password !== 'string') {
     throw new AppError(
       400,
       `${label} minimal ${MIN_PASSWORD_LENGTH} karakter dan wajib mengandung huruf besar, huruf kecil, serta angka.`
     );
   }
+  const clean = password.trim();
+  if (/\s/.test(clean)) {
+    throw new AppError(400, `${label} tidak boleh mengandung spasi.`);
+  }
+  if (clean.length > MAX_PASSWORD_LENGTH) {
+    throw new AppError(400, `${label} maksimal ${MAX_PASSWORD_LENGTH} karakter.`);
+  }
+  if (!STRONG_PASSWORD_REGEX.test(clean)) {
+    throw new AppError(
+      400,
+      `${label} minimal ${MIN_PASSWORD_LENGTH} karakter dan wajib mengandung huruf besar, huruf kecil, serta angka.`
+    );
+  }
+  return clean;
 }
 
 /**
@@ -96,6 +138,9 @@ function assertUserFieldConstraints(role, { nomor_induk, nama_lengkap, email }) 
   if (!idStr || !nameStr || !emailStr) {
     throw new AppError(400, 'Nomor induk, nama lengkap, dan email wajib diisi.');
   }
+  if (emailStr.length > MAX_EMAIL_LENGTH) {
+    throw new AppError(400, `Email maksimal ${MAX_EMAIL_LENGTH} karakter.`);
+  }
   if (!isValidEmail(emailStr)) {
     throw new AppError(400, 'Format email tidak valid.');
   }
@@ -105,11 +150,8 @@ function assertUserFieldConstraints(role, { nomor_induk, nama_lengkap, email }) 
   if (!isValidFullName(nameStr)) {
     throw new AppError(
       400,
-      "Nama lengkap hanya boleh berisi huruf, spasi, dan tanda baca nama (.,'-), tanpa angka."
+      "Nama lengkap hanya boleh berisi huruf, spasi tunggal, dan tanda baca nama (.,'-), tanpa angka."
     );
-  }
-  if (emailStr.length > 50) {
-    throw new AppError(400, 'Email maksimal 50 karakter.');
   }
 
   const idRule = EXPECTED_ID_LENGTH_BY_ROLE[role] || EXPECTED_ID_LENGTH_BY_ROLE[USER_ROLES.MAHASISWA];
@@ -118,6 +160,9 @@ function assertUserFieldConstraints(role, { nomor_induk, nama_lengkap, email }) 
   }
   if (idStr.length !== idRule.length) {
     throw new AppError(400, `${idRule.label} harus terdiri dari ${idRule.length} digit angka.`);
+  }
+  if (ALL_ZEROS_REGEX.test(idStr)) {
+    throw new AppError(400, `${idRule.label} tidak boleh seluruhnya angka nol.`);
   }
 
   if (role === USER_ROLES.ADMIN) {
@@ -149,9 +194,45 @@ function assertValidSemester(semester) {
   return clean;
 }
 
+function assertPositiveIntId(rawId, label = 'ID') {
+  const clean = String(rawId ?? '').trim();
+  if (!POSITIVE_INT_REGEX.test(clean)) {
+    throw new AppError(400, `${label} tidak valid.`);
+  }
+  return Number(clean);
+}
+
+function assertSafeAttachmentUri(uri) {
+  if (uri === null || uri === undefined || uri === '') return null;
+  const clean = String(uri).trim();
+  if (!clean) return null;
+  if (clean.startsWith('/api/uploads/')) {
+    if (clean.length > MAX_ATTACHMENT_URI_LENGTH || clean.includes('..')) {
+      throw new AppError(400, 'URI lampiran tidak valid.');
+    }
+    return clean;
+  }
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(clean)) {
+    if (clean.length > MAX_DATA_URI_LENGTH) {
+      throw new AppError(400, 'Ukuran lampiran gambar melebihi batas maksimal 2 MB.');
+    }
+    return clean;
+  }
+  if (/^https?:\/\/[^\s<>"']+$/i.test(clean) && clean.length <= MAX_ATTACHMENT_URI_LENGTH) {
+    return clean;
+  }
+  throw new AppError(400, 'URI lampiran gambar tidak valid atau skema URL tidak diizinkan.');
+}
+
+function sanitizeBroadcastText(raw) {
+  return String(raw ?? '')
+    .replace(INVISIBLE_CHAR_REGEX, '')
+    .trim();
+}
+
 function assertValidBroadcastPayload({ judul, isi_pesan, kategori = 'UMUM' }) {
-  const cleanTitle = judul ? String(judul).trim() : '';
-  const cleanBody = isi_pesan ? String(isi_pesan).trim() : '';
+  const cleanTitle = sanitizeBroadcastText(judul).replace(/[\r\n]+/g, ' ');
+  const cleanBody = sanitizeBroadcastText(isi_pesan);
 
   if (!cleanTitle || !cleanBody) {
     throw new AppError(400, 'Judul dan isi pesan wajib diisi.');
@@ -183,6 +264,8 @@ function normalizePagination({ page = 1, limit = DEFAULT_PAGE_LIMIT } = {}) {
 module.exports = {
   DEFAULT_PAGE_LIMIT,
   MAX_PAGE_LIMIT,
+  MAX_PASSWORD_LENGTH,
+  MAX_EMAIL_LENGTH,
   isValidEmail,
   isValidAnyUmyEmail,
   isValidUmyEmailForRole,
@@ -193,6 +276,8 @@ module.exports = {
   assertValidPassword,
   assertUserFieldConstraints,
   assertValidSemester,
+  assertPositiveIntId,
+  assertSafeAttachmentUri,
   assertValidBroadcastPayload,
   normalizePagination,
 };

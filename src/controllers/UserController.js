@@ -324,7 +324,7 @@ class UserController {
       assertValidRole(role);
       const { nomorInduk: cleanNomorInduk, namaLengkap: cleanNama, email: cleanEmail } =
         assertUserFieldConstraints(role, { nomor_induk, nama_lengkap, email });
-      assertValidPassword(password, 'Kata sandi');
+      const cleanPassword = assertValidPassword(password, 'Kata sandi');
       await this._assertEmailAvailableAcrossTables(cleanEmail);
 
       const dbStatus = toDbStatus(role);
@@ -334,7 +334,7 @@ class UserController {
         semester,
         kelas,
       });
-      const hashedPass = await this.passwordHasher.hash(String(password));
+      const hashedPass = await this.passwordHasher.hash(cleanPassword);
       const cleanUsername = String(username || cleanNomorInduk).trim();
 
       if (dbStatus === 'dosen' && this._hasRawQuery()) {
@@ -512,9 +512,9 @@ class UserController {
   async resetPassword(req, res, next) {
     try {
       const { new_password } = req.body || {};
-      assertValidPassword(new_password, 'Kata sandi baru');
+      const cleanPassword = assertValidPassword(new_password, 'Kata sandi baru');
 
-      const hashedPass = await this.passwordHasher.hash(String(new_password));
+      const hashedPass = await this.passwordHasher.hash(cleanPassword);
       const [affected] = await this.models.User.update(
         { pass: hashedPass },
         { where: { username: req.params.id } }

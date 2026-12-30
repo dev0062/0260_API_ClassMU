@@ -1,6 +1,7 @@
 const { QueryTypes } = require('sequelize');
 const AppError = require('../utils/AppError');
 const { USER_ROLES, assertSemesterInActiveTerm } = require('../utils/srsRules');
+const { assertPositiveIntId } = require('../utils/srsValidators');
 const { toKrsDto } = require('../utils/dtoMapper');
 
 /**
@@ -141,7 +142,8 @@ class KrsController {
 
   async detail(req, res, next) {
     try {
-      const row = await this.models.Krs.findByPk(req.params.id, { include: this._krsIncludes() });
+      const krsId = assertPositiveIntId(req.params.id, 'ID KRS');
+      const row = await this.models.Krs.findByPk(krsId, { include: this._krsIncludes() });
       if (!row) {
         throw new AppError(404, 'Data KRS tidak ditemukan.');
       }
@@ -176,6 +178,15 @@ class KrsController {
       if (!course) throw new AppError(404, 'Mata kuliah tidak ditemukan.');
       assertSemesterInActiveTerm(course.semester);
 
+      if (typeof this.models.Krs.findOne === 'function') {
+        const duplicate = await this.models.Krs.findOne({
+          where: { nim: mhs.nim, kodemk: course.kodemk },
+        });
+        if (duplicate) {
+          throw new AppError(409, 'Mahasiswa sudah terdaftar pada mata kuliah ini.');
+        }
+      }
+
       const created = await this.models.Krs.create({
         nim: mhs.nim,
         kodemk: course.kodemk,
@@ -191,7 +202,8 @@ class KrsController {
 
   async update(req, res, next) {
     try {
-      const existing = await this.models.Krs.findByPk(req.params.id, { include: this._krsIncludes() });
+      const krsId = assertPositiveIntId(req.params.id, 'ID KRS');
+      const existing = await this.models.Krs.findByPk(krsId, { include: this._krsIncludes() });
       if (!existing) {
         throw new AppError(404, 'Data KRS tidak ditemukan.');
       }
@@ -225,7 +237,8 @@ class KrsController {
 
   async remove(req, res, next) {
     try {
-      const existing = await this.models.Krs.findByPk(req.params.id, { include: this._krsIncludes() });
+      const krsId = assertPositiveIntId(req.params.id, 'ID KRS');
+      const existing = await this.models.Krs.findByPk(krsId, { include: this._krsIncludes() });
       if (!existing) {
         throw new AppError(404, 'Data KRS tidak ditemukan.');
       }

@@ -10,7 +10,12 @@ const {
   assertSemesterInActiveTerm,
   resolveActiveSemesterKrsRows,
 } = require('../utils/srsRules');
-const { assertValidBroadcastPayload, normalizePagination } = require('../utils/srsValidators');
+const {
+  assertValidBroadcastPayload,
+  assertPositiveIntId,
+  assertSafeAttachmentUri,
+  normalizePagination,
+} = require('../utils/srsValidators');
 const { toBroadcastDto } = require('../utils/dtoMapper');
 const ReactionStore = require('../utils/reactionStore');
 
@@ -187,9 +192,10 @@ class BroadcastController {
     if (bodyUri === null || bodyUri === '') {
       return { attachment_uri: null, attachment_name: null };
     }
+    const safeUri = bodyUri !== undefined ? assertSafeAttachmentUri(bodyUri) : fallbackUri;
     return {
-      attachment_uri: bodyUri !== undefined ? String(bodyUri) : fallbackUri,
-      attachment_name: bodyName !== undefined ? (bodyName ? String(bodyName) : null) : fallbackName,
+      attachment_uri: safeUri,
+      attachment_name: bodyName !== undefined ? (bodyName ? String(bodyName).trim().slice(0, 120) : null) : fallbackName,
     };
   }
 
@@ -348,7 +354,7 @@ class BroadcastController {
   async detail(req, res, next) {
     try {
       const actor = req.user;
-      const broadcastId = req.params.id;
+      const broadcastId = assertPositiveIntId(req.params.id, 'ID broadcast');
       if (actor.role !== USER_ROLES.DOSEN && actor.role !== USER_ROLES.MAHASISWA) {
         throw new AppError(403, 'Admin tidak memiliki akses ke detail broadcast perkuliahan.');
       }
@@ -524,6 +530,7 @@ class BroadcastController {
         throw new AppError(403, 'Hanya Dosen yang dapat mengedit pesan broadcast.');
       }
 
+      const broadcastId = assertPositiveIntId(req.params.id, 'ID broadcast');
       const { id_mk, kode_mk, kelas, kategori = 'UMUM', judul, isi_pesan } = req.body || {};
       const nextKodeMk = kode_mk || id_mk ? String(kode_mk || id_mk).trim() : null;
       const validated = assertValidBroadcastPayload({ judul, isi_pesan, kategori });
@@ -532,7 +539,7 @@ class BroadcastController {
       if (!dosen) throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
 
       const existing = await this.models.InfoBroadcast.findOne({
-        where: { broadcastid: req.params.id, nidn: dosen.nidn },
+        where: { broadcastid: broadcastId, nidn: dosen.nidn },
       });
       if (!existing) throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
 
@@ -603,25 +610,26 @@ class BroadcastController {
         throw new AppError(403, 'Hanya Dosen yang dapat menghapus pesan broadcast.');
       }
 
+      const broadcastId = assertPositiveIntId(req.params.id, 'ID broadcast');
       const dosen = await this.models.Dosen.findOne({ where: { username: actor.id_user } });
       if (!dosen) throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
 
       const existing = typeof this.models.InfoBroadcast.findOne === 'function'
         ? await this.models.InfoBroadcast.findOne({
-            where: { broadcastid: req.params.id, nidn: dosen.nidn },
+            where: { broadcastid: broadcastId, nidn: dosen.nidn },
           })
         : null;
       const deleted = await this.models.InfoBroadcast.destroy({
-        where: { broadcastid: req.params.id, nidn: dosen.nidn },
+        where: { broadcastid: broadcastId, nidn: dosen.nidn },
       });
       if (!deleted) {
         throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
       }
       if (existing?.attachment_uri) {
-        await this._deleteLocalUploadIfUnused(existing.attachment_uri, req.params.id);
+        await this._deleteLocalUploadIfUnused(existing.attachment_uri, broadcastId);
       }
-      this.reactionStore.clearBroadcast(req.params.id);
-      this.realtimeHub?.publish('broadcast_deleted', { id_pengumuman: String(req.params.id) });
+      this.reactionStore.clearBroadcast(broadcastId);
+      this.realtimeHub?.publish('broadcast_deleted', { id_pengumuman: String(broadcastId) });
 
       return res.status(204).send();
     } catch (err) {
@@ -633,6 +641,13 @@ class BroadcastController {
     try {
       if (req.user.role !== USER_ROLES.MAHASISWA) {
         throw new AppError(403, 'Hanya Mahasiswa yang dapat menandai pengumuman sudah dibaca.');
+      }
+      const broadcastId = assertPositiveIntId(req.params.id, 'ID broadcast');
+      if (typeof this.models?.InfoBroadcast?.findByPk === 'function') {
+        const exists = await this.models.InfoBroadcast.findByPk(broadcastId);
+        if (!exists) {
+          throw new AppError(404, 'Pesan broadcast tidak ditemukan.');
+        }
       }
       return res.status(204).send();
     } catch (err) {
@@ -669,7 +684,7 @@ class BroadcastController {
         throw new AppError(400, 'Emoji reaksi tidak valid.');
       }
 
-      const broadcastId = String(req.params.id);
+      const broadcastId = String(assertPositiveIntId(req.params.id, 'ID broadcast'));
       if (this.models?.InfoBroadcast?.findByPk) {
         const broadcast = await this.models.InfoBroadcast.findByPk(broadcastId);
         if (!broadcast) {
