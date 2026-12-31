@@ -389,3 +389,220 @@ test('Periode Semester Berjalan (Ganjil/Genap): tolak MK semester Genap saat per
     else process.env.ACTIVE_SEMESTER_TERM = prevTerm;
   }
 });
+
+test('UserController: multi-MK dosen create, edit/reassign MK, and flexible CSV import', async () => {
+  const prevTerm = process.env.ACTIVE_SEMESTER_TERM;
+  process.env.ACTIVE_SEMESTER_TERM = 'GANJIL';
+  try {
+    const usersDb = new Map();
+    const coursesDb = new Map([
+      ['TI501', { kodemk: 'TI501', namamk: 'PAM', nidn: '0411111111', semester: '5', kelas: 'A' }],
+    ]);
+    const krsDb = [];
+
+    const mockModels = {
+      sequelize: {
+        async transaction(fn) {
+          return fn({});
+        },
+      },
+      User: {
+        async findByPk(username) {
+          const u = usersDb.get(String(username));
+          if (!u) return null;
+          return {
+            ...u,
+            async update(vals) {
+              Object.assign(u, vals);
+              Object.assign(this, vals);
+            },
+          };
+        },
+        async create(vals) {
+          const row = { ...vals };
+          usersDb.set(String(row.username), row);
+          return row;
+        },
+      },
+      Admin: {
+        async findOne() { return null; },
+        async create() { return {}; },
+        async update() { return [1]; },
+      },
+      Dosen: {
+        async findOne() { return null; },
+        async findByPk(nidn) {
+          for (const u of usersDb.values()) {
+            if (u.dosenProfile?.nidn === String(nidn)) return u.dosenProfile;
+          }
+          return null;
+        },
+        async create(vals) {
+          const u = usersDb.get(String(vals.username));
+          if (u) u.dosenProfile = { ...vals };
+          return vals;
+        },
+        async update(vals, { where }) {
+          const u = usersDb.get(String(where.username));
+          if (u?.dosenProfile) Object.assign(u.dosenProfile, vals);
+          return [1];
+        },
+      },
+      Mahasiswa: {
+        async findOne() { return null; },
+        async findByPk(nim) {
+          for (const u of usersDb.values()) {
+            if (u.mahasiswaProfile?.nim === String(nim)) return u.mahasiswaProfile;
+          }
+          return null;
+        },
+        async create(vals) {
+          const u = usersDb.get(String(vals.username));
+          if (u) u.mahasiswaProfile = { ...vals };
+          return vals;
+        },
+        async update(vals, { where }) {
+          const u = usersDb.get(String(where.username));
+          if (u?.mahasiswaProfile) Object.assign(u.mahasiswaProfile, vals);
+          return [1];
+        },
+      },
+      MataKuliah: {
+        async findByPk(code) {
+          const c = coursesDb.get(String(code).toUpperCase());
+          if (!c) return null;
+          return {
+            ...c,
+            async update(vals) {
+              Object.assign(c, vals);
+              Object.assign(this, vals);
+            },
+            async destroy() {
+              coursesDb.delete(String(c.kodemk).toUpperCase());
+              return 1;
+            },
+          };
+        },
+        async findAll({ where }) {
+          return [...coursesDb.values()]
+            .filter((c) => !where?.nidn || c.nidn === where.nidn)
+            .map((c) => ({
+              ...c,
+              async update(vals) { Object.assign(c, vals); },
+              async destroy() { coursesDb.delete(String(c.kodemk).toUpperCase()); },
+            }));
+        },
+        async create(vals) {
+          const row = { ...vals };
+          coursesDb.set(String(row.kodemk).toUpperCase(), row);
+          return row;
+        },
+      },
+      Krs: {
+        async findOne({ where }) {
+          const found = krsDb.find((k) => k.nim === where.nim && k.kodemk === where.kodemk);
+          if (!found) return null;
+          return {
+            ...found,
+            async update(vals) { Object.assign(found, vals); },
+          };
+        },
+        async create(vals) {
+          krsDb.push({ ...vals });
+          return vals;
+        },
+        async count({ where }) {
+          return krsDb.filter((k) => k.kodemk === where.kodemk).length;
+        },
+      },
+      InfoBroadcast: {
+        async count() { return 0; },
+      },
+    };
+
+    const userCtrl = new UserController({
+      models: mockModels,
+      passwordHasher: { async hash(p) { return `hash:${p}`; } },
+    });
+
+    // 1. Tambah Dosen dengan 2 MK & kelas berbeda per MK
+    const createRes = createMockRes();
+    let createErr = null;
+    await userCtrl.create(
+      {
+        body: {
+          nomor_induk: '0512038901',
+          nama_lengkap: 'Dr. Asroni',
+          email: 'asroni@mail.umy.ac.id',
+          password: 'Password123',
+          role: 'DOSEN',
+          course_assignments: [
+            { kode_mk: 'TI502', nama_mk: 'Web Service', semester: '5', kelas: 'A,B' },
+            { kode_mk: 'TI303', nama_mk: 'Implementasi Basis Data', semester: '3', kelas: 'C,D' },
+          ],
+        },
+      },
+      createRes,
+      (err) => { createErr = err; }
+    );
+    assert.equal(createErr, null);
+    assert.equal(createRes.statusCode, 201);
+    assert.equal(coursesDb.get('TI502').kelas, 'A,B');
+    assert.equal(coursesDb.get('TI303').kelas, 'C,D');
+    assert.equal(coursesDb.get('TI303').nidn, '0512038901');
+
+    // 2. Edit Dosen: ubah kelas TI502, alihkan TI501 dari dosen lama, dan lepas TI303 (tanpa KRS/broadcast)
+    const updateRes = createMockRes();
+    let updateErr = null;
+    await userCtrl.update(
+      {
+        user: { id_user: 'admin.tu' },
+        params: { id: '0512038901' },
+        body: {
+          nomor_induk: '0512038901',
+          nama_lengkap: 'Dr. Asroni, M.Eng.',
+          email: 'asroni@mail.umy.ac.id',
+          role: 'DOSEN',
+          course_assignments: [
+            { kode_mk: 'TI502', nama_mk: 'Web Service', semester: '5', kelas: 'A,B,E' },
+            { kode_mk: 'TI501', nama_mk: 'PAM', semester: '5', kelas: 'A,B' },
+          ],
+        },
+      },
+      updateRes,
+      (err) => { updateErr = err; }
+    );
+    assert.equal(updateErr, null);
+    assert.equal(updateRes.statusCode, 200);
+    assert.equal(coursesDb.get('TI502').kelas, 'A,B,E');
+    assert.equal(coursesDb.get('TI501').nidn, '0512038901');
+    assert.equal(coursesDb.has('TI303'), false);
+
+    // 3. Import CSV gabungan (multi-MK NIDN berulang + Mahasiswa KRS + baris error)
+    const csvText = [
+      'role,nomor_induk,nama_lengkap,email,password,kode_mk,nama_mk,semester,kelas',
+      'DOSEN,0599999991,Ir. Budi Santoso,budi@mail.umy.ac.id,DosenTI2026,TI505,Keamanan Informasi,5,"A,B"',
+      'DOSEN,0599999991,Ir. Budi Santoso,budi@mail.umy.ac.id,DosenTI2026,TI305,Teknologi Server,3,"C,D"',
+      'MAHASISWA,20240140099,Citra Lestari,citra.lestari.ft24@mail.umy.ac.id,MhsTI2026,TI505,Keamanan Informasi,5,A',
+      'MAHASISWA,bad-nim,Error User,invalid@gmail.com,123,TI505,Keamanan Informasi,5,A',
+    ].join('\n');
+
+    const csvRes = createMockRes();
+    let csvErr = null;
+    await userCtrl.importCsv({ body: { csv_text: csvText } }, csvRes, (err) => { csvErr = err; });
+    assert.equal(csvErr, null);
+    assert.equal(csvRes.statusCode, 200);
+    assert.equal(csvRes.body.created_users, 2);
+    assert.equal(csvRes.body.reused_users, 1);
+    assert.equal(csvRes.body.assigned_courses, 2);
+    assert.equal(csvRes.body.assigned_krs, 1);
+    assert.equal(csvRes.body.failed_rows, 1);
+    assert.equal(coursesDb.get('TI505').kelas, 'A,B');
+    assert.equal(coursesDb.get('TI305').kelas, 'C,D');
+    assert.equal(krsDb.length, 1);
+    assert.equal(krsDb[0].kodemk, 'TI505');
+  } finally {
+    if (prevTerm === undefined) delete process.env.ACTIVE_SEMESTER_TERM;
+    else process.env.ACTIVE_SEMESTER_TERM = prevTerm;
+  }
+});

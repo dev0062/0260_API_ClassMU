@@ -1,6 +1,6 @@
 const { Op, QueryTypes } = require('sequelize');
 const AppError = require('../utils/AppError');
-const { assertSemesterInActiveTerm } = require('../utils/srsRules');
+const { assertSemesterInActiveTerm, isSemesterInActiveTerm } = require('../utils/srsRules');
 const {
   assertValidRole,
   assertValidPassword,
@@ -31,6 +31,7 @@ class UserController {
     this.detail = this.detail.bind(this);
     this.create = this.create.bind(this);
     this.update = this.update.bind(this);
+    this.importCsv = this.importCsv.bind(this);
     this.toggleStatus = this.toggleStatus.bind(this);
     this.resetPassword = this.resetPassword.bind(this);
     this.remove = this.remove.bind(this);
@@ -303,6 +304,316 @@ class UserController {
     return null;
   }
 
+  async _normalizeCourseAssignmentsList(dbStatus, body = {}) {
+    const rawList = Array.isArray(body.course_assignments)
+      ? body.course_assignments
+      : body.kode_mk || body.nama_mk
+        ? [
+            {
+              kode_mk: body.kode_mk,
+              nama_mk: body.nama_mk,
+              semester: body.semester,
+              kelas: body.kelas,
+            },
+          ]
+        : [];
+
+    const normalized = [];
+    const seenKeys = new Set();
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      const entry = await this._normalizeInitialCourseAssignment(dbStatus, {
+        kode_mk: item.kode_mk,
+        nama_mk: item.nama_mk,
+        semester: item.semester,
+        kelas: item.kelas,
+      });
+      if (!entry) continue;
+      const key = entry.kodemk
+        ? `code:${entry.kodemk.toUpperCase()}`
+        : `name:${String(entry.namamk || '').toLowerCase()}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      normalized.push(entry);
+    }
+    return normalized;
+  }
+
+  async _applyDosenCourseAssignments(
+    nidn,
+    assignments = [],
+    { replaceExisting = false, existingNidn = null, transaction = null } = {}
+  ) {
+    const keptCodes = new Set();
+    const txOpt = transaction ? { transaction } : {};
+
+    if (this._hasRawQuery()) {
+      for (const item of assignments) {
+        const lookupKode = item.kodemk ? String(item.kodemk).toUpperCase() : '';
+        const lookupNama = item.namamk ? String(item.namamk).trim() : '';
+        const existingRows = await this.models.sequelize.query(
+          `SELECT kodemk FROM matakuliah
+           WHERE (:kodemk <> '' AND UPPER(kodemk) = :kodemk)
+              OR (:namamk <> '' AND LOWER(namamk) = LOWER(:namamk))
+           LIMIT 1`,
+          {
+            replacements: { kodemk: lookupKode, namamk: lookupNama },
+            type: QueryTypes.SELECT,
+            ...txOpt,
+          }
+        );
+
+        if (existingRows.length > 0) {
+          const foundKode = String(existingRows[0].kodemk);
+          keptCodes.add(foundKode.toUpperCase());
+          await this.models.sequelize.query(
+            `UPDATE matakuliah
+             SET nidn = :nidn,
+                 kelas = COALESCE(:kelas, kelas)
+             WHERE kodemk = :kodemk`,
+            {
+              replacements: {
+                nidn: String(nidn),
+                kelas: item.kelas || null,
+                kodemk: foundKode,
+              },
+              ...txOpt,
+            }
+          );
+        } else {
+          if (!lookupKode || !lookupNama) {
+            throw new AppError(400, 'Kode dan nama mata kuliah wajib diisi untuk mata kuliah baru.');
+          }
+          keptCodes.add(lookupKode);
+          await this.models.sequelize.query(
+            `INSERT INTO matakuliah (kodemk, namamk, nidn, semester, kelas)
+             VALUES (:kodemk, :namamk, :nidn, :semester, :kelas)`,
+            {
+              replacements: {
+                kodemk: lookupKode,
+                namamk: lookupNama,
+                nidn: String(nidn),
+                semester: item.semester || '1',
+                kelas: item.kelas || null,
+              },
+              ...txOpt,
+            }
+          );
+        }
+      }
+
+      if (replaceExisting) {
+        const currentOwner = String(existingNidn || nidn);
+        const currentRows = await this.models.sequelize.query(
+          'SELECT kodemk, semester FROM matakuliah WHERE nidn = :nidn',
+          { replacements: { nidn: currentOwner }, type: QueryTypes.SELECT, ...txOpt }
+        );
+        for (const row of currentRows) {
+          const code = String(row.kodemk);
+          if (!isSemesterInActiveTerm(row.semester)) continue;
+          if (keptCodes.has(code.toUpperCase())) continue;
+
+          const [krsCountRows, bcCountRows] = await Promise.all([
+            this.models.sequelize.query(
+              'SELECT COUNT(*)::int AS total FROM krs WHERE kodemk = :kodemk',
+              { replacements: { kodemk: code }, type: QueryTypes.SELECT, ...txOpt }
+            ),
+            this.models.sequelize.query(
+              'SELECT COUNT(*)::int AS total FROM infobroadcast WHERE kodemk = :kodemk',
+              { replacements: { kodemk: code }, type: QueryTypes.SELECT, ...txOpt }
+            ),
+          ]);
+          const hasRelated =
+            Number(krsCountRows[0]?.total || 0) > 0 || Number(bcCountRows[0]?.total || 0) > 0;
+          if (hasRelated) {
+            throw new AppError(
+              400,
+              `Mata kuliah ${code} sudah memiliki data KRS/broadcast sehingga tidak bisa dilepas. Untuk mengganti dosen pengampu, tambahkan MK ini pada akun dosen penggantinya.`
+            );
+          }
+          await this.models.sequelize.query('DELETE FROM matakuliah WHERE kodemk = :kodemk', {
+            replacements: { kodemk: code },
+            ...txOpt,
+          });
+        }
+      }
+      return;
+    }
+
+    // Fallback ORM untuk unit test tanpa raw query
+    const { MataKuliah, Krs, InfoBroadcast } = this.models;
+    if (!MataKuliah) return;
+    for (const item of assignments) {
+      const lookupKode = item.kodemk ? String(item.kodemk).toUpperCase() : '';
+      const existing = lookupKode && MataKuliah.findByPk ? await MataKuliah.findByPk(lookupKode, txOpt) : null;
+      if (existing) {
+        keptCodes.add(String(existing.kodemk).toUpperCase());
+        await existing.update(
+          { nidn: String(nidn), kelas: item.kelas || existing.kelas || null },
+          txOpt
+        );
+      } else {
+        keptCodes.add(lookupKode);
+        await MataKuliah.create(
+          {
+            kodemk: lookupKode,
+            namamk: item.namamk || lookupKode,
+            nidn: String(nidn),
+            semester: item.semester || '1',
+            kelas: item.kelas || null,
+          },
+          txOpt
+        );
+      }
+    }
+    if (replaceExisting && MataKuliah.findAll) {
+      const currentRows = await MataKuliah.findAll({
+        where: { nidn: String(existingNidn || nidn) },
+        ...txOpt,
+      });
+      for (const row of currentRows) {
+        const code = String(row.kodemk);
+        if (!isSemesterInActiveTerm(row.semester)) continue;
+        if (keptCodes.has(code.toUpperCase())) continue;
+        const krsCount = Krs?.count ? await Krs.count({ where: { kodemk: code }, ...txOpt }) : 0;
+        const bcCount = InfoBroadcast?.count
+          ? await InfoBroadcast.count({ where: { kodemk: code }, ...txOpt })
+          : 0;
+        if (krsCount > 0 || bcCount > 0) {
+          throw new AppError(
+            400,
+            `Mata kuliah ${code} sudah memiliki data KRS/broadcast sehingga tidak bisa dilepas. Untuk mengganti dosen pengampu, tambahkan MK ini pada akun dosen penggantinya.`
+          );
+        }
+        await row.destroy(txOpt);
+      }
+    }
+  }
+
+  async _applyMahasiswaKrsAssignments(nim, assignments = [], { transaction = null } = {}) {
+    const txOpt = transaction ? { transaction } : {};
+    if (this._hasRawQuery()) {
+      for (const item of assignments) {
+        const lookupKode = item.kodemk ? String(item.kodemk).toUpperCase() : '';
+        const lookupNama = item.namamk ? String(item.namamk).trim() : '';
+        const mkRows = await this.models.sequelize.query(
+          `SELECT kodemk FROM matakuliah
+           WHERE (:kodemk <> '' AND UPPER(kodemk) = :kodemk)
+              OR (:namamk <> '' AND LOWER(namamk) = LOWER(:namamk))
+           LIMIT 1`,
+          {
+            replacements: { kodemk: lookupKode, namamk: lookupNama },
+            type: QueryTypes.SELECT,
+            ...txOpt,
+          }
+        );
+        if (mkRows.length === 0) {
+          throw new AppError(
+            400,
+            `Mata kuliah ${lookupKode || lookupNama} belum terdaftar. Daftarkan MK dan dosen pengampunya dulu.`
+          );
+        }
+        const foundKode = String(mkRows[0].kodemk);
+        const existingKrs = await this.models.sequelize.query(
+          'SELECT krsid, kelas FROM krs WHERE nim = :nim AND kodemk = :kodemk LIMIT 1',
+          { replacements: { nim: String(nim), kodemk: foundKode }, type: QueryTypes.SELECT, ...txOpt }
+        );
+        if (existingKrs.length > 0) {
+          if (item.kelas && String(existingKrs[0].kelas || '').toUpperCase() !== item.kelas) {
+            await this.models.sequelize.query(
+              'UPDATE krs SET kelas = :kelas WHERE krsid = :krsid',
+              { replacements: { kelas: item.kelas, krsid: existingKrs[0].krsid }, ...txOpt }
+            );
+          }
+        } else {
+          await this.models.sequelize.query(
+            'INSERT INTO krs (nim, kodemk, kelas) VALUES (:nim, :kodemk, :kelas)',
+            { replacements: { nim: String(nim), kodemk: foundKode, kelas: item.kelas }, ...txOpt }
+          );
+        }
+      }
+      return;
+    }
+
+    const { MataKuliah, Krs } = this.models;
+    if (!Krs) return;
+    for (const item of assignments) {
+      const foundKode = item.kodemk ? String(item.kodemk).toUpperCase() : '';
+      if (MataKuliah?.findByPk) {
+        const mk = await MataKuliah.findByPk(foundKode, txOpt);
+        if (!mk) {
+          throw new AppError(
+            400,
+            `Mata kuliah ${foundKode || item.namamk} belum terdaftar. Daftarkan MK dan dosen pengampunya dulu.`
+          );
+        }
+      }
+      const existingKrs = Krs.findOne
+        ? await Krs.findOne({ where: { nim: String(nim), kodemk: foundKode }, ...txOpt })
+        : null;
+      if (existingKrs) {
+        if (item.kelas && String(existingKrs.kelas || '').toUpperCase() !== item.kelas) {
+          await existingKrs.update({ kelas: item.kelas }, txOpt);
+        }
+      } else if (Krs.create) {
+        await Krs.create({ nim: String(nim), kodemk: foundKode, kelas: item.kelas }, txOpt);
+      }
+    }
+  }
+
+  _parseCsvLine(line, delimiter) {
+    const cells = [];
+    let current = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          current += '"';
+          i += 1;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === delimiter && !inQuotes) {
+        cells.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    cells.push(current.trim());
+    return cells;
+  }
+
+  _parseCsvText(rawText) {
+    const cleaned = String(rawText || '').replace(/^\uFEFF/, '');
+    const lines = cleaned
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+    if (lines.length < 2) {
+      throw new AppError(400, 'CSV minimal berisi 1 baris header dan 1 baris data.');
+    }
+    const headerLine = lines[0];
+    const semiCount = (headerLine.match(/;/g) || []).length;
+    const commaCount = (headerLine.match(/,/g) || []).length;
+    const delimiter = semiCount > commaCount ? ';' : ',';
+
+    const headers = this._parseCsvLine(headerLine, delimiter).map((h) =>
+      h.toLowerCase().replace(/\s+/g, '_')
+    );
+    const rows = [];
+    for (let i = 1; i < lines.length; i += 1) {
+      const values = this._parseCsvLine(lines[i], delimiter);
+      const record = {};
+      headers.forEach((h, idx) => {
+        if (h) record[h] = values[idx] ?? '';
+      });
+      rows.push({ rowNumber: i + 1, data: record });
+    }
+    return rows;
+  }
+
   async create(req, res, next) {
     try {
       const {
@@ -313,10 +624,6 @@ class UserController {
         password,
         role,
         is_active = true,
-        kode_mk,
-        nama_mk,
-        semester,
-        kelas,
       } = req.body || {};
       if (!nomor_induk || !nama_lengkap || !email || !password || !role) {
         throw new AppError(400, 'Seluruh kolom wajib harus diisi.');
@@ -328,12 +635,9 @@ class UserController {
       await this._assertEmailAvailableAcrossTables(cleanEmail);
 
       const dbStatus = toDbStatus(role);
-      const courseAssign = await this._normalizeInitialCourseAssignment(dbStatus, {
-        kode_mk,
-        nama_mk,
-        semester,
-        kelas,
-      });
+      const assignments = await this._normalizeCourseAssignmentsList(dbStatus, req.body || {});
+      const firstAssign = assignments[0] || null;
+      const extraAssigns = assignments.slice(1);
       const hashedPass = await this.passwordHasher.hash(cleanPassword);
       const cleanUsername = String(username || cleanNomorInduk).trim();
 
@@ -347,13 +651,16 @@ class UserController {
               nidn: cleanNomorInduk,
               namadosen: cleanNama,
               email: cleanEmail,
-              kodemk: courseAssign?.kodemk ?? null,
-              namamk: courseAssign?.namamk ?? null,
-              semester: courseAssign?.semester ?? '1',
-              kelas: courseAssign?.kelas ?? null,
+              kodemk: firstAssign?.kodemk ?? null,
+              namamk: firstAssign?.namamk ?? null,
+              semester: firstAssign?.semester ?? '1',
+              kelas: firstAssign?.kelas ?? null,
             },
           }
         );
+        if (extraAssigns.length > 0) {
+          await this._applyDosenCourseAssignments(cleanNomorInduk, extraAssigns);
+        }
         if (is_active === false) {
           await this.models.sequelize.query('CALL sp_nonaktifkan_user(:username)', {
             replacements: { username: cleanUsername },
@@ -369,12 +676,15 @@ class UserController {
               nim: cleanNomorInduk,
               namamhs: cleanNama,
               email: cleanEmail,
-              kodemk: courseAssign?.kodemk ?? null,
-              namamk: courseAssign?.namamk ?? null,
-              kelas: courseAssign?.kelas ?? null,
+              kodemk: firstAssign?.kodemk ?? null,
+              namamk: firstAssign?.namamk ?? null,
+              kelas: firstAssign?.kelas ?? null,
             },
           }
         );
+        if (extraAssigns.length > 0) {
+          await this._applyMahasiswaKrsAssignments(cleanNomorInduk, extraAssigns);
+        }
         if (is_active === false) {
           await this.models.sequelize.query('CALL sp_nonaktifkan_mahasiswa(:nim)', {
             replacements: { nim: cleanNomorInduk },
@@ -396,14 +706,19 @@ class UserController {
             },
             transaction
           );
+          if (dbStatus === 'dosen' && assignments.length > 0) {
+            await this._applyDosenCourseAssignments(cleanNomorInduk, assignments, { transaction });
+          } else if (dbStatus === 'mhs' && assignments.length > 0) {
+            await this._applyMahasiswaKrsAssignments(cleanNomorInduk, assignments, { transaction });
+          }
         });
       }
 
       const fullUser = await this.models.User.findByPk(cleanUsername, { include: PROFILE_INCLUDES });
       const dto = toUserDto(fullUser);
       this.realtimeHub?.publish('users_updated', { id_user: dto.id_user });
-      if (courseAssign) {
-        this.realtimeHub?.publish('courses_updated', { kode_mk: courseAssign.kodemk || '' });
+      if (assignments.length > 0) {
+        this.realtimeHub?.publish('courses_updated', { kode_mk: firstAssign?.kodemk || '' });
       }
       return res.status(201).json(dto);
     } catch (err) {
@@ -415,7 +730,7 @@ class UserController {
     try {
       const targetUsername = req.params.id;
       const actorId = req.user ? req.user.id_user : null;
-      const { nomor_induk, nama_lengkap, email, role, is_active } = req.body || {};
+      const { nomor_induk, nama_lengkap, email, role, is_active, course_assignments } = req.body || {};
 
       if (!nomor_induk || !nama_lengkap || !email || !role) {
         throw new AppError(400, 'Nomor induk, nama lengkap, email, dan role wajib diisi.');
@@ -439,6 +754,12 @@ class UserController {
         throw new AppError(400, 'Role pengguna tidak dapat diubah setelah akun dibuat.');
       }
       const nextActive = is_active === undefined ? existing.is_active : Boolean(is_active);
+      const shouldSyncDosenCourses =
+        targetStatus === 'dosen' && Array.isArray(course_assignments);
+      const normalizedAssignments = shouldSyncDosenCourses
+        ? await this._normalizeCourseAssignmentsList('dosen', { course_assignments })
+        : null;
+      const previousNidn = existing.dosenProfile?.nidn || cleanNomorInduk;
 
       await this.models.sequelize.transaction(async (transaction) => {
         await existing.update({ is_active: nextActive }, { transaction });
@@ -452,6 +773,13 @@ class UserController {
             { nidn: cleanNomorInduk, namadosen: cleanNama, email: cleanEmail },
             { where: { username: existing.username }, transaction }
           );
+          if (shouldSyncDosenCourses) {
+            await this._applyDosenCourseAssignments(cleanNomorInduk, normalizedAssignments, {
+              replaceExisting: true,
+              existingNidn: previousNidn,
+              transaction,
+            });
+          }
         } else {
           await this.models.Mahasiswa.update(
             { nim: cleanNomorInduk, namamhs: cleanNama, email: cleanEmail },
@@ -463,7 +791,199 @@ class UserController {
       const updated = await this.models.User.findByPk(existing.username, { include: PROFILE_INCLUDES });
       const dto = toUserDto(updated);
       this.realtimeHub?.publish('users_updated', { id_user: dto.id_user });
+      if (shouldSyncDosenCourses) {
+        this.realtimeHub?.publish('courses_updated', { id_user: dto.id_user });
+      }
       return res.json(dto);
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async importCsv(req, res, next) {
+    try {
+      const { csv_text, default_role = null } = req.body || {};
+      if (!csv_text || typeof csv_text !== 'string' || !csv_text.trim()) {
+        throw new AppError(400, 'Isi CSV tidak boleh kosong.');
+      }
+
+      const fallbackRole = default_role ? String(default_role).trim().toUpperCase() : null;
+      if (fallbackRole && !['DOSEN', 'MAHASISWA'].includes(fallbackRole)) {
+        throw new AppError(400, 'default_role hanya boleh DOSEN atau MAHASISWA.');
+      }
+
+      const rows = this._parseCsvText(csv_text);
+      if (rows.length > 500) {
+        throw new AppError(400, 'Maksimal 500 baris per import CSV.');
+      }
+
+      let createdUsers = 0;
+      const reusedUsersSet = new Set();
+      let assignedCourses = 0;
+      let assignedKrs = 0;
+      const errors = [];
+
+      for (const { rowNumber, data } of rows) {
+        try {
+          const rawRole = String(data.role || fallbackRole || '').trim().toUpperCase();
+          if (!['DOSEN', 'MAHASISWA'].includes(rawRole)) {
+            throw new AppError(400, 'Kolom role wajib DOSEN atau MAHASISWA.');
+          }
+          const dbStatus = toDbStatus(rawRole);
+          const rawNomorInduk = data.nomor_induk || data.nidn || data.nim || '';
+          const rawNama = data.nama_lengkap || data.nama || '';
+          const rawEmail = data.email || '';
+          const rawPassword = data.password || data.kata_sandi || '';
+          const rawKodeMk = data.kode_mk || data.kodemk || '';
+          const rawNamaMk = data.nama_mk || data.namamk || '';
+          const rawSemester = data.semester || '';
+          const rawKelas = data.kelas || '';
+
+          const { nomorInduk: cleanNomorInduk, namaLengkap: cleanNama, email: cleanEmail } =
+            assertUserFieldConstraints(rawRole, {
+              nomor_induk: rawNomorInduk,
+              nama_lengkap: rawNama,
+              email: rawEmail,
+            });
+
+          let existingUser = await this.models.User.findByPk(cleanNomorInduk, {
+            include: PROFILE_INCLUDES,
+          });
+          if (!existingUser) {
+            if (dbStatus === 'dosen' && this.models.Dosen?.findByPk) {
+              const prof = await this.models.Dosen.findByPk(cleanNomorInduk);
+              if (prof?.username) {
+                existingUser = await this.models.User.findByPk(prof.username, {
+                  include: PROFILE_INCLUDES,
+                });
+              }
+            } else if (dbStatus === 'mhs' && this.models.Mahasiswa?.findByPk) {
+              const prof = await this.models.Mahasiswa.findByPk(cleanNomorInduk);
+              if (prof?.username) {
+                existingUser = await this.models.User.findByPk(prof.username, {
+                  include: PROFILE_INCLUDES,
+                });
+              }
+            }
+          }
+
+          const courseAssign =
+            rawKodeMk || rawNamaMk
+              ? await this._normalizeInitialCourseAssignment(dbStatus, {
+                  kode_mk: rawKodeMk,
+                  nama_mk: rawNamaMk,
+                  semester: rawSemester,
+                  kelas: rawKelas,
+                })
+              : null;
+
+          if (existingUser) {
+            if (existingUser.status !== dbStatus) {
+              throw new AppError(409, `Nomor induk ${cleanNomorInduk} sudah terdaftar dengan role berbeda.`);
+            }
+            reusedUsersSet.add(existingUser.username);
+            if (courseAssign) {
+              if (dbStatus === 'dosen') {
+                await this._applyDosenCourseAssignments(cleanNomorInduk, [courseAssign]);
+                assignedCourses += 1;
+              } else {
+                await this._applyMahasiswaKrsAssignments(cleanNomorInduk, [courseAssign]);
+                assignedKrs += 1;
+              }
+            }
+          } else {
+            const cleanPassword = assertValidPassword(rawPassword, 'Kata sandi');
+            await this._assertEmailAvailableAcrossTables(cleanEmail);
+            const hashedPass = await this.passwordHasher.hash(cleanPassword);
+
+            if (dbStatus === 'dosen' && this._hasRawQuery()) {
+              await this.models.sequelize.query(
+                'CALL sp_tambah_dosen(:username, :pass, :nidn, :namadosen, :email, :kodemk, :namamk, :semester, :kelas)',
+                {
+                  replacements: {
+                    username: cleanNomorInduk,
+                    pass: hashedPass,
+                    nidn: cleanNomorInduk,
+                    namadosen: cleanNama,
+                    email: cleanEmail,
+                    kodemk: courseAssign?.kodemk ?? null,
+                    namamk: courseAssign?.namamk ?? null,
+                    semester: courseAssign?.semester ?? '1',
+                    kelas: courseAssign?.kelas ?? null,
+                  },
+                }
+              );
+            } else if (dbStatus === 'mhs' && this._hasRawQuery()) {
+              await this.models.sequelize.query(
+                'CALL sp_tambah_mahasiswa(:username, :pass, :nim, :namamhs, :email, :kodemk, :namamk, :kelas)',
+                {
+                  replacements: {
+                    username: cleanNomorInduk,
+                    pass: hashedPass,
+                    nim: cleanNomorInduk,
+                    namamhs: cleanNama,
+                    email: cleanEmail,
+                    kodemk: courseAssign?.kodemk ?? null,
+                    namamk: courseAssign?.namamk ?? null,
+                    kelas: courseAssign?.kelas ?? null,
+                  },
+                }
+              );
+            } else {
+              await this.models.sequelize.transaction(async (transaction) => {
+                await this.models.User.create(
+                  { username: cleanNomorInduk, pass: hashedPass, status: dbStatus, is_active: true },
+                  { transaction }
+                );
+                await this._createRoleProfile(
+                  dbStatus,
+                  {
+                    username: cleanNomorInduk,
+                    nomorInduk: cleanNomorInduk,
+                    namaLengkap: cleanNama,
+                    email: cleanEmail,
+                  },
+                  transaction
+                );
+                if (courseAssign) {
+                  if (dbStatus === 'dosen') {
+                    await this._applyDosenCourseAssignments(cleanNomorInduk, [courseAssign], { transaction });
+                  } else {
+                    await this._applyMahasiswaKrsAssignments(cleanNomorInduk, [courseAssign], { transaction });
+                  }
+                }
+              });
+            }
+
+            createdUsers += 1;
+            if (courseAssign) {
+              if (dbStatus === 'dosen') assignedCourses += 1;
+              else assignedKrs += 1;
+            }
+          }
+        } catch (rowErr) {
+          errors.push({
+            row: rowNumber,
+            message: rowErr?.message || 'Baris tidak valid.',
+          });
+        }
+      }
+
+      if (createdUsers > 0 || reusedUsersSet.size > 0) {
+        this.realtimeHub?.publish('users_updated', { source: 'csv_import' });
+      }
+      if (assignedCourses > 0 || assignedKrs > 0) {
+        this.realtimeHub?.publish('courses_updated', { source: 'csv_import' });
+      }
+
+      return res.json({
+        created_users: createdUsers,
+        reused_users: reusedUsersSet.size,
+        assigned_courses: assignedCourses,
+        assigned_krs: assignedKrs,
+        failed_rows: errors.length,
+        errors,
+      });
     } catch (err) {
       return next(err);
     }

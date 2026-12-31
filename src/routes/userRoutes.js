@@ -9,6 +9,7 @@ function createUserRouter({ userController, authenticateToken }) {
   router.use(authenticateToken, requireRole(USER_ROLES.ADMIN));
 
   router.get('/', userController.list);
+  router.post('/import-csv', userController.importCsv);
   router.get('/:id', userController.detail);
   router.post('/', userController.create);
   router.put('/:id', userController.update);
