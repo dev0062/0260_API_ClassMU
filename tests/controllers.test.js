@@ -484,8 +484,13 @@ test('UserController: multi-MK dosen create, edit/reassign MK, and flexible CSV 
           };
         },
         async findAll({ where }) {
+          const nidnFilter = Array.isArray(where?.nidn)
+            ? where.nidn
+            : where?.nidn
+              ? [where.nidn]
+              : null;
           return [...coursesDb.values()]
-            .filter((c) => !where?.nidn || c.nidn === where.nidn)
+            .filter((c) => !nidnFilter || nidnFilter.includes(c.nidn))
             .map((c) => ({
               ...c,
               async update(vals) { Object.assign(c, vals); },
@@ -601,6 +606,64 @@ test('UserController: multi-MK dosen create, edit/reassign MK, and flexible CSV 
     assert.equal(coursesDb.get('TI305').kelas, 'C,D');
     assert.equal(krsDb.length, 1);
     assert.equal(krsDb[0].kodemk, 'TI505');
+
+    // 4. QA: Edit Dosen menolak kelas kosong & menolak hapus MK yang sudah punya KRS
+    let emptyClassErr = null;
+    await userCtrl.update(
+      {
+        user: { id_user: 'admin.tu' },
+        params: { id: '0599999991' },
+        body: {
+          nomor_induk: '0599999991',
+          nama_lengkap: 'Ir. Budi Santoso',
+          email: 'budi@mail.umy.ac.id',
+          role: 'DOSEN',
+          course_assignments: [
+            { kode_mk: 'TI505', nama_mk: 'Keamanan Informasi', semester: '5', kelas: '' },
+          ],
+        },
+      },
+      createMockRes(),
+      (err) => { emptyClassErr = err; }
+    );
+    assert.equal(emptyClassErr.statusCode, 400);
+
+    let removeUsedMkErr = null;
+    await userCtrl.update(
+      {
+        user: { id_user: 'admin.tu' },
+        params: { id: '0599999991' },
+        body: {
+          nomor_induk: '0599999991',
+          nama_lengkap: 'Ir. Budi Santoso',
+          email: 'budi@mail.umy.ac.id',
+          role: 'DOSEN',
+          course_assignments: [
+            { kode_mk: 'TI305', nama_mk: 'Teknologi Server', semester: '3', kelas: 'C,D' },
+          ],
+        },
+      },
+      createMockRes(),
+      (err) => { removeUsedMkErr = err; }
+    );
+    assert.equal(removeUsedMkErr.statusCode, 400);
+
+    // 5. QA: CSV menolak header salah & konten binary (.xlsx)
+    let badHeaderErr = null;
+    await userCtrl.importCsv(
+      { body: { csv_text: 'foo,bar,baz\n1,2,3' } },
+      createMockRes(),
+      (err) => { badHeaderErr = err; }
+    );
+    assert.equal(badHeaderErr.statusCode, 400);
+
+    let binaryErr = null;
+    await userCtrl.importCsv(
+      { body: { csv_text: 'PK\u0003\u0004binary-xlsx-content' } },
+      createMockRes(),
+      (err) => { binaryErr = err; }
+    );
+    assert.equal(binaryErr.statusCode, 400);
   } finally {
     if (prevTerm === undefined) delete process.env.ACTIVE_SEMESTER_TERM;
     else process.env.ACTIVE_SEMESTER_TERM = prevTerm;

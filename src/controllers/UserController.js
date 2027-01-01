@@ -189,7 +189,11 @@ class UserController {
     }
   }
 
-  async _normalizeInitialCourseAssignment(dbStatus, { kode_mk, nama_mk, semester, kelas }) {
+  async _normalizeInitialCourseAssignment(
+    dbStatus,
+    { kode_mk, nama_mk, semester, kelas },
+    reservedCodes = null
+  ) {
     const cleanKodeMk = String(kode_mk || '').trim().toUpperCase();
     const cleanNamaMk = String(nama_mk || '').trim();
     const rawSemester = String(semester || '').trim();
@@ -243,15 +247,22 @@ class UserController {
           let seq = Number(countRows[0]?.total || 0) + 1;
           resolvedKodeMk = `MK${String(seq).padStart(3, '0')}`;
           while (true) {
-            const clash = await this.models.sequelize.query(
-              'SELECT 1 FROM matakuliah WHERE UPPER(kodemk) = :kodemk LIMIT 1',
-              { replacements: { kodemk: resolvedKodeMk }, type: QueryTypes.SELECT }
-            );
-            if (clash.length === 0) break;
+            const clashInBatch = reservedCodes && reservedCodes.has(resolvedKodeMk.toUpperCase());
+            if (!clashInBatch) {
+              const clash = await this.models.sequelize.query(
+                'SELECT 1 FROM matakuliah WHERE UPPER(kodemk) = :kodemk LIMIT 1',
+                { replacements: { kodemk: resolvedKodeMk }, type: QueryTypes.SELECT }
+              );
+              if (clash.length === 0) break;
+            }
             seq += 1;
             resolvedKodeMk = `MK${String(seq).padStart(3, '0')}`;
           }
         }
+      }
+
+      if (resolvedKodeMk && reservedCodes) {
+        reservedCodes.add(resolvedKodeMk.toUpperCase());
       }
 
       if (!cleanNamaMk && resolvedKodeMk && this._hasRawQuery()) {
@@ -320,14 +331,19 @@ class UserController {
 
     const normalized = [];
     const seenKeys = new Set();
+    const reservedCodes = new Set();
     for (const item of rawList) {
       if (!item || typeof item !== 'object') continue;
-      const entry = await this._normalizeInitialCourseAssignment(dbStatus, {
-        kode_mk: item.kode_mk,
-        nama_mk: item.nama_mk,
-        semester: item.semester,
-        kelas: item.kelas,
-      });
+      const entry = await this._normalizeInitialCourseAssignment(
+        dbStatus,
+        {
+          kode_mk: item.kode_mk,
+          nama_mk: item.nama_mk,
+          semester: item.semester,
+          kelas: item.kelas,
+        },
+        reservedCodes
+      );
       if (!entry) continue;
       const key = entry.kodemk
         ? `code:${entry.kodemk.toUpperCase()}`
@@ -346,6 +362,18 @@ class UserController {
   ) {
     const keptCodes = new Set();
     const txOpt = transaction ? { transaction } : {};
+    const ownerNidns = [...new Set([String(nidn), ...(existingNidn ? [String(existingNidn)] : [])])];
+
+    if (replaceExisting) {
+      for (const item of assignments) {
+        if (!item.kelas) {
+          throw new AppError(
+            400,
+            `Minimal 1 kelas wajib dipilih untuk mata kuliah ${item.kodemk || item.namamk || ''}.`
+          );
+        }
+      }
+    }
 
     if (this._hasRawQuery()) {
       for (const item of assignments) {
@@ -366,10 +394,11 @@ class UserController {
         if (existingRows.length > 0) {
           const foundKode = String(existingRows[0].kodemk);
           keptCodes.add(foundKode.toUpperCase());
+          const kelasExpr = replaceExisting ? ':kelas' : 'COALESCE(:kelas, kelas)';
           await this.models.sequelize.query(
             `UPDATE matakuliah
              SET nidn = :nidn,
-                 kelas = COALESCE(:kelas, kelas)
+                 kelas = ${kelasExpr}
              WHERE kodemk = :kodemk`,
             {
               replacements: {
@@ -403,10 +432,9 @@ class UserController {
       }
 
       if (replaceExisting) {
-        const currentOwner = String(existingNidn || nidn);
         const currentRows = await this.models.sequelize.query(
-          'SELECT kodemk, semester FROM matakuliah WHERE nidn = :nidn',
-          { replacements: { nidn: currentOwner }, type: QueryTypes.SELECT, ...txOpt }
+          'SELECT kodemk, semester FROM matakuliah WHERE nidn IN (:ownerNidns)',
+          { replacements: { ownerNidns }, type: QueryTypes.SELECT, ...txOpt }
         );
         for (const row of currentRows) {
           const code = String(row.kodemk);
@@ -449,7 +477,7 @@ class UserController {
       if (existing) {
         keptCodes.add(String(existing.kodemk).toUpperCase());
         await existing.update(
-          { nidn: String(nidn), kelas: item.kelas || existing.kelas || null },
+          { nidn: String(nidn), kelas: replaceExisting ? item.kelas : (item.kelas || existing.kelas || null) },
           txOpt
         );
       } else {
@@ -468,7 +496,7 @@ class UserController {
     }
     if (replaceExisting && MataKuliah.findAll) {
       const currentRows = await MataKuliah.findAll({
-        where: { nidn: String(existingNidn || nidn) },
+        where: { nidn: ownerNidns },
         ...txOpt,
       });
       for (const row of currentRows) {
@@ -586,7 +614,14 @@ class UserController {
   }
 
   _parseCsvText(rawText) {
-    const cleaned = String(rawText || '').replace(/^\uFEFF/, '');
+    const rawStr = String(rawText || '');
+    if (rawStr.includes('\u0000') || rawStr.startsWith('PK\u0003\u0004')) {
+      throw new AppError(
+        400,
+        'File yang dikirim bukan teks CSV (kemungkinan file Excel .xlsx). Simpan dulu sebagai CSV UTF-8 (.csv) di Excel.'
+      );
+    }
+    const cleaned = rawStr.replace(/^\uFEFF/, '');
     const lines = cleaned
       .split(/\r?\n/)
       .map((l) => l.trim())
@@ -602,6 +637,15 @@ class UserController {
     const headers = this._parseCsvLine(headerLine, delimiter).map((h) =>
       h.toLowerCase().replace(/\s+/g, '_')
     );
+    const hasIdCol = headers.some((h) => ['nomor_induk', 'nidn', 'nim'].includes(h));
+    const hasNameCol = headers.some((h) => ['nama_lengkap', 'nama'].includes(h));
+    const hasEmailCol = headers.includes('email');
+    if (!hasIdCol || !hasNameCol || !hasEmailCol) {
+      throw new AppError(
+        400,
+        'Header CSV tidak sesuai. Minimal wajib ada kolom: nomor_induk (atau nidn/nim), nama_lengkap (atau nama), dan email.'
+      );
+    }
     const rows = [];
     for (let i = 1; i < lines.length; i += 1) {
       const values = this._parseCsvLine(lines[i], delimiter);
@@ -641,55 +685,72 @@ class UserController {
       const hashedPass = await this.passwordHasher.hash(cleanPassword);
       const cleanUsername = String(username || cleanNomorInduk).trim();
 
+      const runAtomic = async (fn) => {
+        if (typeof this.models?.sequelize?.transaction === 'function') {
+          return this.models.sequelize.transaction(fn);
+        }
+        return fn(null);
+      };
+
       if (dbStatus === 'dosen' && this._hasRawQuery()) {
-        await this.models.sequelize.query(
-          'CALL sp_tambah_dosen(:username, :pass, :nidn, :namadosen, :email, :kodemk, :namamk, :semester, :kelas)',
-          {
-            replacements: {
-              username: cleanUsername,
-              pass: hashedPass,
-              nidn: cleanNomorInduk,
-              namadosen: cleanNama,
-              email: cleanEmail,
-              kodemk: firstAssign?.kodemk ?? null,
-              namamk: firstAssign?.namamk ?? null,
-              semester: firstAssign?.semester ?? '1',
-              kelas: firstAssign?.kelas ?? null,
-            },
+        await runAtomic(async (transaction) => {
+          const txOpt = transaction ? { transaction } : {};
+          await this.models.sequelize.query(
+            'CALL sp_tambah_dosen(:username, :pass, :nidn, :namadosen, :email, :kodemk, :namamk, :semester, :kelas)',
+            {
+              replacements: {
+                username: cleanUsername,
+                pass: hashedPass,
+                nidn: cleanNomorInduk,
+                namadosen: cleanNama,
+                email: cleanEmail,
+                kodemk: firstAssign?.kodemk ?? null,
+                namamk: firstAssign?.namamk ?? null,
+                semester: firstAssign?.semester ?? '1',
+                kelas: firstAssign?.kelas ?? null,
+              },
+              ...txOpt,
+            }
+          );
+          if (extraAssigns.length > 0) {
+            await this._applyDosenCourseAssignments(cleanNomorInduk, extraAssigns, { transaction });
           }
-        );
-        if (extraAssigns.length > 0) {
-          await this._applyDosenCourseAssignments(cleanNomorInduk, extraAssigns);
-        }
-        if (is_active === false) {
-          await this.models.sequelize.query('CALL sp_nonaktifkan_user(:username)', {
-            replacements: { username: cleanUsername },
-          });
-        }
+          if (is_active === false) {
+            await this.models.sequelize.query('CALL sp_nonaktifkan_user(:username)', {
+              replacements: { username: cleanUsername },
+              ...txOpt,
+            });
+          }
+        });
       } else if (dbStatus === 'mhs' && this._hasRawQuery()) {
-        await this.models.sequelize.query(
-          'CALL sp_tambah_mahasiswa(:username, :pass, :nim, :namamhs, :email, :kodemk, :namamk, :kelas)',
-          {
-            replacements: {
-              username: cleanUsername,
-              pass: hashedPass,
-              nim: cleanNomorInduk,
-              namamhs: cleanNama,
-              email: cleanEmail,
-              kodemk: firstAssign?.kodemk ?? null,
-              namamk: firstAssign?.namamk ?? null,
-              kelas: firstAssign?.kelas ?? null,
-            },
+        await runAtomic(async (transaction) => {
+          const txOpt = transaction ? { transaction } : {};
+          await this.models.sequelize.query(
+            'CALL sp_tambah_mahasiswa(:username, :pass, :nim, :namamhs, :email, :kodemk, :namamk, :kelas)',
+            {
+              replacements: {
+                username: cleanUsername,
+                pass: hashedPass,
+                nim: cleanNomorInduk,
+                namamhs: cleanNama,
+                email: cleanEmail,
+                kodemk: firstAssign?.kodemk ?? null,
+                namamk: firstAssign?.namamk ?? null,
+                kelas: firstAssign?.kelas ?? null,
+              },
+              ...txOpt,
+            }
+          );
+          if (extraAssigns.length > 0) {
+            await this._applyMahasiswaKrsAssignments(cleanNomorInduk, extraAssigns, { transaction });
           }
-        );
-        if (extraAssigns.length > 0) {
-          await this._applyMahasiswaKrsAssignments(cleanNomorInduk, extraAssigns);
-        }
-        if (is_active === false) {
-          await this.models.sequelize.query('CALL sp_nonaktifkan_mahasiswa(:nim)', {
-            replacements: { nim: cleanNomorInduk },
-          });
-        }
+          if (is_active === false) {
+            await this.models.sequelize.query('CALL sp_nonaktifkan_mahasiswa(:nim)', {
+              replacements: { nim: cleanNomorInduk },
+              ...txOpt,
+            });
+          }
+        });
       } else {
         await this.models.sequelize.transaction(async (transaction) => {
           await this.models.User.create(
